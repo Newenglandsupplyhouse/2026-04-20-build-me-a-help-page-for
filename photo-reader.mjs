@@ -43,7 +43,10 @@ const clean = (value, max = 80) => String(value || "").replace(/\s+/g, " ").trim
 
 // A number worth searching: has a digit, isn't a lone short number or a voltage/price/phone.
 function usableNumber(raw) {
-  const n = clean(raw, 40).replace(/^(?:p\/?n|part\s*(?:no|#)|model|mpn|sku)[\s.:#-]*/i, "");
+  // "NO. P3URB12H07501C" off a rating plate (2026-11-26): the "No." is the plate's label, not the
+  // number. A bare "no" only goes when a dot, colon, # or space follows, so "NOR12345" stays whole.
+  const n = clean(raw, 40).replace(/^(?:p\/?n|part\s*(?:no|#)|model|mpn|sku)[\s.:#-]*/i, "")
+    .replace(/^(?:no|nr|num)(?:[.:#]\s*|\s+)(?=[a-z0-9])/i, "");
   if (!/\d/.test(n) || n.length < 3) return "";
   if (/^\$|^\d+(?:\.\d+)?\s*(?:v|vac|vdc|hz|a|amps?|w|hp|rpm)$/i.test(n)) return "";
   if (/^\(?\d{3}\)?[-. ]?\d{3}[-. ]\d{4}$/.test(n)) return "";

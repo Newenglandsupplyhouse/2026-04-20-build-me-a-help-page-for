@@ -36,10 +36,18 @@ const CATALOG = [
   P("Schneider Electric TOOL-020-1 Globe Valve Packing Top Wrench", "T0201"),
   P("York S1-02440901000 Blower Motor", "142729"),
   P("York S1-02440902000 Gas Furnace Direct Drive Blower Motor", "142730"),
+  // listings made for a unit series, named after "for"
+  P("York S1-02530788700 Gas Furnace Flame Sensor, for P3UR", "144066", { description: "Compatible with P3UR Upflow Natural Gas Furnace." }),
+  P("Nordyne 660917 Electrode Kit", "660917"),
+  P("Beckett NL53XZ Electrode Assembly", "NL53XZ"),
+  P("Heil Quaker/ICP 1176902 Gas Furnace Limit Switch, for N8MS", "1176902"),
+  P("Carlin 66795S Oil Burner Nozzle Line Heater Kit, for EZ1/EZ2/EZ3", "66795S"),
+  P("Goodman 2509503 Bracket For Rollout Switch", "2509503"),
 ];
 const index = (p) => { const toks = new Set(); for (const f of [p.title, p.variants.nodes[0].sku, ...p.tags, p.description]) for (const w of String(f).toLowerCase().split(/\s+/)) { const c = w.replace(/^[^a-z0-9]+|[^a-z0-9+]+$/g, ""); if (!c) continue; toks.add(c.replace(/[^a-z0-9]/g, "")); for (const piece of c.split(/[^a-z0-9]+/)) if (piece) toks.add(piece); } return toks; };
 const IDX = CATALOG.map((p) => [p, index(p)]);
-const search = (q) => { const terms = String(q).toLowerCase().split(/\s+/).filter(Boolean); return IDX.filter(([, toks]) => terms.every((t) => { if (t.endsWith("*")) { const pre = t.slice(0, -1).replace(/[^a-z0-9]/g, ""); return [...toks].some((k) => k.startsWith(pre)); } return t.split(/[^a-z0-9]+/).filter(Boolean).every((piece) => toks.has(piece)); })).map(([p]) => p); };
+const search = (q) => String(q).includes(" OR ") ? [...new Set(String(q).split(" OR ").flatMap((part) => searchAnd(part)))] : searchAnd(q);
+const searchAnd = (q) => { const terms = String(q).toLowerCase().split(/\s+/).filter(Boolean); return IDX.filter(([, toks]) => terms.every((t) => { if (t.endsWith("*")) { const pre = t.slice(0, -1).replace(/[^a-z0-9]/g, ""); return [...toks].some((k) => k.startsWith(pre)); } return t.split(/[^a-z0-9]+/).filter(Boolean).every((piece) => toks.has(piece)); })).map(([p]) => p); };
 const siteSearch = (q) => { const hits = search(q); const words = String(q).toLowerCase().split(/\s+/).filter(Boolean).map((w) => w.replace(/[^a-z0-9]/g, "")); const fuzzy = IDX.filter(([p]) => !hits.includes(p) && words.some((w) => w.length >= 5 && p.title.toLowerCase().replace(/[^a-z0-9]+/g, "").includes(w))).map(([p]) => p); return [...hits, ...fuzzy]; };
 globalThis.fetch = async (url, init) => { const { query, variables } = JSON.parse(init.body); const nodes = query.includes("HelpPageSiteSearch") ? siteSearch(variables.query) : search(variables.query); return { ok: true, json: async () => ({ data: query.includes("HelpPageSiteSearch") ? { search: { nodes } } : { products: { nodes } } }) }; };
 process.env.SHOPIFY_STORE_DOMAIN = "fake.example"; process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN = "x"; process.env.PORT = "0";
@@ -89,6 +97,13 @@ const CASES = [
   ["https://www.repairclinic.com/PartDetail/Blower-Motor/S1-02440901000/4962053", "hvac", "s1-02440901000"],
   ["https://newenglandsupplyhouse.com/products/honeywell-commercial-tb6575a1000-fan-coil-thermostat?utm_source=chatgpt.com&variant=476", "hvac", "tb6575a1000"],
   ["do you have this one www.repairclinic.com/PartDetail/Blower-Motor/S1-02440901000/4962053 ?", "hvac", "s1-02440901000"],
+  // a full unit model off the data plate finds the parts listed for its series
+  ["ignition electrode NO. P3URB12H07501C", "hvac", "for p3ur", "listed for the p3ur"],
+  ["P3URB12H07501C", "hvac", "for p3ur", "listed for the p3ur"],
+  ["flame sensor for york P3URB12H07501C", "hvac", "for p3ur", "listed for the p3ur"],
+  ["N8MS075B12B1", "hvac", "for n8ms", "listed for the n8ms"],
+  // a number that only starts like a part number is not a unit match
+  ["660917AB12", "hvac", null],
   // lamp finder unchanged
   ["SP-LAMP-024", "lamp", "sp-lamp-024"],
 ];
