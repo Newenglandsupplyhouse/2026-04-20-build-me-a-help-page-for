@@ -1295,6 +1295,41 @@ function askedCodeGroups(userText, variants) {
   }
   return [...groups.values()].map((g) => ({ asked: g.asked, forms: [...g.forms] }));
 }
+// ---- Parts listed for the customer's unit -----------------------------------------------
+// Many listings name the unit they fit after "for": "York S1-02530788700 Gas Furnace Flame
+// Sensor, for P3UR", "Heil Quaker/ICP 1176902 Gas Furnace Limit Switch, for N8MS". The title
+// names the model SERIES; the customer reads the full number off the data plate. A photo of
+// a York plate read "P3URB12H07501C" (2026-11-26, 6:29 PM). Shopify matches whole words, so
+// that number found nothing, the ladder dropped it, and the finder offered Nordyne and Beckett
+// electrodes; two minutes later the customer ordered the P3UR flame sensor from the site
+// themselves. Now a number no listing names is also searched as the shorter numbers it starts
+// with, in one OR query, and a listing only counts when the model after its "for" is one of
+// those (4+ characters, letters and digits), so "for Rollout Switch" or a part number that
+// merely starts the same way never does. The longest series wins.
+const UNIT_MODEL_MIN = 4;
+const UNIT_MODEL_PREFIXES = 12;
+const UNIT_MODEL_CODES = 2;
+function unitModelPrefixes(code) {
+  const squished = squishCode(code);
+  const out = [];
+  for (let len = squished.length - 1; len >= UNIT_MODEL_MIN && out.length < UNIT_MODEL_PREFIXES; len -= 1) {
+    const prefix = squished.slice(0, len);
+    if (/\d/.test(prefix) && /[a-z]/.test(prefix)) out.push(prefix);
+  }
+  return out;
+}
+// The models after a title's last "for": "..., for EZ1/EZ2/EZ3" -> ["ez1", "ez2", "ez3"].
+function titleFitModels(title) {
+  const match = /\bfor\s+([^,]+)$/i.exec(String(title || ""));
+  if (!match) return [];
+  return match[1].split(/[\s/,&]+/).map(squishCode).filter((t) => /\d/.test(t) && /[a-z]/.test(t));
+}
+// The series of the asked number that this listing is made for ("p3ur"), or "".
+function fitsUnitModel(product, prefixes) {
+  const models = titleFitModels(product.title);
+  return prefixes.find((prefix) => models.includes(prefix)) || "";
+}
+
 const LAMP_FINDER_PAGE = "https://newenglandsupplyhouse.com/pages/projector-lamp-finder";
 
 // "No. 1", "No1", "#1", "number 40": the way heating parts are named on the box and in the
@@ -2157,17 +2192,42 @@ async function searchProductContext(conversation, options = {}) {
     matched = matched.filter((product) => codeGroups.some((group) => namesGroup(product, group)));
   }
 
-  const products = rankProductsForQuery(matched, rankText, SHOPIFY_CONTEXT_PRODUCTS);
+  // A number no listing names may be the customer's unit model: look for listings made for
+  // the series it belongs to (unitModelPrefixes). One extra search, only on these turns.
+  const unitFits = [];
+  for (const group of unnamedCodes.slice(0, UNIT_MODEL_CODES)) {
+    const prefixes = unitModelPrefixes(group.asked);
+    if (!prefixes.length) continue;
+    const found = await runSearch(prefixes.join(" OR ")).catch(() => []);
+    for (const product of found) {
+      const series = fitsUnitModel(product, prefixes);
+      if (!series || PROJECTOR_LISTING.test(String(product.title || ""))) continue;
+      if (unitFits.some((fit) => fit.product.handle === product.handle)) continue;
+      unitFits.push({ product, series, asked: group.asked });
+    }
+  }
+  const seriesLength = new Map(unitFits.map((fit) => [fit.product.handle, fit.series.length]));
+  const fitProducts = rankProductsForQuery(unitFits.map((fit) => fit.product), rankText, unitFits.length)
+    .sort((a, b) => seriesLength.get(b.handle) - seriesLength.get(a.handle))
+    .slice(0, SHOPIFY_CONTEXT_PRODUCTS);
+  const fitHandles = new Set(fitProducts.map((product) => product.handle));
+  const fittedCodes = unnamedCodes.filter((group) => unitFits.some((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle)));
+  const unfittedCodes = unnamedCodes.filter((group) => !fittedCodes.includes(group));
+
+  const products = [
+    ...fitProducts,
+    ...rankProductsForQuery(matched.filter((product) => !fitHandles.has(product.handle)), rankText, SHOPIFY_CONTEXT_PRODUCTS)
+  ].slice(0, SHOPIFY_CONTEXT_PRODUCTS);
   // Lamp finder only: the air-filter lookup rides alongside the ordinary results. The HVAC
   // finder never reaches this, so its context is byte-for-byte what it was.
   const filterBlock = tool === "lamp" && wantsLampFilterSearch(conversation)
     ? await lampFilterContext(conversation, runSearch)
     : "";
-  const unnamedList = unnamedCodes.map((group) => `"${group.asked}"`).join(", ");
+  const unnamedList = unfittedCodes.map((group) => `"${group.asked}"`).join(", ");
   if (!products.length) {
     const why = [`Live Shopify product search for "${askedMessage}" returned no matches.`];
     if (linkedPages.length) why.push(linkedPageNote(linkedPages));
-    if (unnamedCodes.length) {
+    if (unfittedCodes.length) {
       why.push(`No listing in our catalog names ${unnamedList} (checked with and without dashes, spaces, prefixes and revision letters). Say plainly that we do not list that number. Do not offer any other product as a match, a "closest match" or a replacement for it.`);
     }
     if (projectorOnlyHits) {
@@ -2193,7 +2253,12 @@ async function searchProductContext(conversation, options = {}) {
       ? `Note: "${v.asked}" matched a listing once a letter O was read as a zero. Name the number exactly as the listing shows it and ask the customer to confirm it is the number on their part.`
       : `Note: "${v.asked}" is the same part number as a listing below, written with different spacing or dashes. That listing IS the part the customer asked for - not a "closest match". Call it by the listing's own number.`);
   }
-  if (unnamedCodes.length) {
+  for (const group of fittedCodes) {
+    const fits = unitFits.filter((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle));
+    const series = [...new Set(fits.map((fit) => fit.series.toUpperCase()))].join(" / ");
+    lines.push(`Note: "${group.asked}" is the model number of the customer's unit, from the ${series} series (the model starts with ${series}). These listings below are made for the ${series}: ${fits.map((fit) => fit.product.title).join("; ")}. Lead with them and say they are listed for the ${series}. Ask the customer to check that their old part looks the same, or carries the part number in the listing, before ordering. The kind of part read from a photo can be wrong (a flame sensor and an ignition electrode look alike), so if they described a different kind, still show what we list for their ${series} and ask which one they have. Never offer a part listed for another unit as fitting theirs.`);
+  }
+  if (unfittedCodes.length) {
     lines.push(`Note: no listing names ${unnamedList}. It may be the model number of the customer's equipment rather than a part number. The products below matched the kind of part the customer described, NOT that number: do not call any of them a match, a "closest match" or a replacement for ${unnamedList}. Offer them only as the parts of that kind we carry, and say the customer should confirm fit against their old part's number.`);
   }
   // Say so when a match came from dropping a packaging suffix, or the model hedges the
