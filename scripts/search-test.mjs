@@ -110,6 +110,10 @@ const CASES = [
   ["SP-LAMP-024", "hvac", "sp-lamp-024", "we do sell it"],
   ["ELPLP43", "hvac", "elplp43", "we do sell it"],
   ["do you have the ELPLP43", "hvac", "elplp43", "we do sell it"],
+  ["ELPLP 43", "hvac", "elplp43", "we do sell it"],
+  // ...but a lamp's fragment, or a short number with no projector maker, still shows nothing
+  ["LAMP 024", "hvac", null],
+  ["mitsubishi tw10", "hvac", null],
 ];
 let fail = 0;
 for (const [msg, tool, want, mustSay] of CASES) {
