@@ -1333,6 +1333,9 @@ function fitsUnitModel(product, prefixes) {
 const LAMP_FINDER_PAGE = "https://newenglandsupplyhouse.com/pages/projector-lamp-finder";
 // The most projector lamp listings the HVAC finder shows for a lamp number typed into it.
 const LAMP_LISTINGS_IN_HVAC = 3;
+// Projector makers with no heating or cooling line. Mitsubishi, Panasonic, LG, Samsung,
+// Toshiba, Hitachi, Sharp and Sanyo also make mini-splits, so they are left out.
+const PROJECTOR_ONLY_MAKERS = /(?<![a-z0-9])(nec|epson|benq|optoma|infocus|viewsonic|sony|vivitek|christie|barco|jvc|runco|yamaha|acer|dell|canon|casio|boxlight|eiki|planar|proxima|dukane|sim2|ricoh)(?![a-z0-9])/i;
 
 // "No. 1", "No1", "#1", "number 40": the way heating parts are named on the box and in the
 // trade (Vent-Rite No. 1, Hoffman No. 40). Our titles carry the bare number ("Vent-Rite 1
@@ -2210,17 +2213,48 @@ async function searchProductContext(conversation, options = {}) {
   // so the customer heard we don't sell a lamp we do. When a lamp listing names the exact
   // number typed (title, tags or SKU, not a fragment of it), we sell it: show that listing.
   // A short or all-digit number is left alone, so an HVAC part number never pulls in a lamp.
+  // Two more ways a lamp number arrives: a 4-character model after a projector maker's name
+  // ("nec m271", 2026-11-26: we list the NEC M271X lamp), counted only when the listing's
+  // title names that maker too; and a lamp number typed with a space ("ELPLP 72", 2026-10-23),
+  // which the search above never reads as a part number.
+  const projectorMaker = tool === "hvac" ? squishCode((PROJECTOR_ONLY_MAKERS.exec(latestUserMessage) || [""])[0]) : "";
+  const lampAsks = [...unnamedCodes];
+  if (tool === "hvac") {
+    for (const m of latestUserMessage.matchAll(/(?<![a-z0-9])([a-z]{3,6})[\s-]+(\d{2,4})(?![a-z0-9])/gi)) {
+      const asked = `${m[1]} ${m[2]}`;
+      if (!lampAsks.some((group) => squishCode(group.asked) === squishCode(asked))) lampAsks.push({ asked, forms: [squishCode(asked)], spaced: true });
+    }
+  }
+  // A number typed with a space must start a word of the listing: "ELPLP72", not the end of
+  // "SP-LAMP-024" for "lamp 024".
+  const startsAWord = (product, code) => [product.title, ...(product.tags || []), ...(product.variants?.nodes || []).map((v) => v.sku)]
+    .flatMap((s) => String(s || "").split(/[\s,/()]+/)).map(squishCode)
+    .some((word) => word.startsWith(code) && !/\d/.test(word[code.length] || ""));
+  const lampNumberFits = (code, product) =>
+    (code.length >= 5 && (/[a-z]/.test(code) ? /\d/.test(code) : code.length >= 7))
+    || (code.length === 4 && /[a-z]/.test(code) && /\d/.test(code) && Boolean(projectorMaker) && squishCode(product.title).includes(projectorMaker));
   const lampHits = [];
-  for (const group of unnamedCodes) {
+  for (const group of lampAsks) {
     const code = squishCode(group.asked);
-    if (code.length < 5 || !(/[a-z]/.test(code) ? /\d/.test(code) : code.length >= 7)) continue;
     for (const product of projectorPool.values()) {
-      if (!namesCode(product, group.asked) || lampHits.some((hit) => hit.product === product)) continue;
+      if (!lampNumberFits(code, product) || !namesCode(product, group.asked) || lampHits.some((hit) => hit.product === product)) continue;
+      if (group.spaced && !startsAWord(product, code)) continue;
       lampHits.push({ product, asked: group.asked });
     }
   }
-  const lampNamedCodes = unnamedCodes.filter((group) => lampHits.some((hit) => hit.asked === group.asked));
-  const lampProducts = rankProductsForQuery(lampHits.map((hit) => hit.product), rankText, LAMP_LISTINGS_IN_HVAC);
+  const lampNamedCodes = lampAsks.filter((group) => lampHits.some((hit) => hit.asked === group.asked));
+  // Lamps ahead of filters ("nec m271" names both, and a lamp is what most of them are after),
+  // then the title word closest to what was typed: M271X before the regional M271XJL.
+  const isLampListing = (product) => /\blamp\b/i.test(String(product.title || "")) ? 0 : 1;
+  const askedFor = new Map(lampHits.map((hit) => [hit.product, squishCode(hit.asked)]));
+  const extraLetters = (product) => {
+    const code = askedFor.get(product);
+    const words = String(product.title || "").split(/[\s,/()]+/).map(squishCode).filter((word) => word.includes(code));
+    return words.length ? Math.min(...words.map((word) => word.length - code.length)) : 99;
+  };
+  const lampProducts = rankProductsForQuery(lampHits.map((hit) => hit.product), rankText, lampHits.length)
+    .sort((a, b) => isLampListing(a) - isLampListing(b) || extraLetters(a) - extraLetters(b))
+    .slice(0, LAMP_LISTINGS_IN_HVAC);
   const lampHandles = new Set(lampProducts.map((product) => product.handle));
   const stillUnnamed = unnamedCodes.filter((group) => !lampNamedCodes.includes(group));
 
