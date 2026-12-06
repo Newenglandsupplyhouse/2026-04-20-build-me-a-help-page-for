@@ -106,6 +106,10 @@ const CASES = [
   ["660917AB12", "hvac", null],
   // lamp finder unchanged
   ["SP-LAMP-024", "lamp", "sp-lamp-024"],
+  // a projector lamp number typed into the HVAC finder shows the lamp we sell (LMP-H210, 2026-12-05)
+  ["SP-LAMP-024", "hvac", "sp-lamp-024", "we do sell it"],
+  ["ELPLP43", "hvac", "elplp43", "we do sell it"],
+  ["do you have the ELPLP43", "hvac", "elplp43", "we do sell it"],
 ];
 let fail = 0;
 for (const [msg, tool, want, mustSay] of CASES) {

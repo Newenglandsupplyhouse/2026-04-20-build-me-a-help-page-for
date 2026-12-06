@@ -1331,6 +1331,8 @@ function fitsUnitModel(product, prefixes) {
 }
 
 const LAMP_FINDER_PAGE = "https://newenglandsupplyhouse.com/pages/projector-lamp-finder";
+// The most projector lamp listings the HVAC finder shows for a lamp number typed into it.
+const LAMP_LISTINGS_IN_HVAC = 3;
 
 // "No. 1", "No1", "#1", "number 40": the way heating parts are named on the box and in the
 // trade (Vent-Rite No. 1, Hoffman No. 40). Our titles carry the bare number ("Vent-Rite 1
@@ -2136,11 +2138,19 @@ async function searchProductContext(conversation, options = {}) {
   // out (siteResultFits); this half did not, so "024 36873 207" came back as an InFocus
   // SP-LAMP-024 and "Concord 80" as cinema xenon lamps. The lamp finder is unchanged.
   let projectorOnlyHits = 0;
+  // The projector listings kept out, held back for one case: the customer typed the exact
+  // number a lamp listing names (see lampNamedCodes below).
+  const projectorPool = new Map();
+  const holdProjector = (product) => {
+    const key = product.handle || product.id;
+    if (key && !projectorPool.has(key)) projectorPool.set(key, product);
+  };
   for (const candidate of searchCandidates) {
     let results = await runSearch(candidate);
     if (tool === "hvac") {
       const kept = results.filter((product) => !PROJECTOR_LISTING.test(String(product.title || "")));
       projectorOnlyHits += results.length - kept.length;
+      results.filter((product) => !kept.includes(product)).forEach(holdProjector);
       results = kept;
     }
     // A rung searched on a number with its maker code taken off only keeps listings that name
@@ -2158,6 +2168,7 @@ async function searchProductContext(conversation, options = {}) {
   // Listings found under the catalog's punctuation join the pool; note which rewrites hit.
   const variantHits = [];
   (await variantSearch).forEach((found, i) => {
+    if (tool === "hvac") found.filter((product) => PROJECTOR_LISTING.test(String(product.title || ""))).forEach(holdProjector);
     const fits = found.filter((product) => tool === "lamp" || !PROJECTOR_LISTING.test(String(product.title || "")));
     if (!fits.length) return;
     variantHits.push(variants[i]);
@@ -2172,6 +2183,7 @@ async function searchProductContext(conversation, options = {}) {
   const askedCodes = productQueryTokens(rankText).codes;
   for (const product of await siteSearch) {
     if (!pool.has(product.handle) && siteResultFits(product, tool, askedCodes)) pool.set(product.handle, product);
+    else if (tool === "hvac" && PROJECTOR_LISTING.test(String(product.title || ""))) holdProjector(product);
   }
   let matched = [...pool.values()];
   const usedQuery = usedQueries.join(" / ");
@@ -2192,10 +2204,30 @@ async function searchProductContext(conversation, options = {}) {
     matched = matched.filter((product) => codeGroups.some((group) => namesGroup(product, group)));
   }
 
+  // A number only a projector lamp listing names. "LMP-H210" typed into the HVAC finder
+  // (2026-12-05) found the in-stock Sony LMP-H210 lamp, threw it out as a projector
+  // listing, and then told the model "no listing names LMP-H210, say we do not list it",
+  // so the customer heard we don't sell a lamp we do. When a lamp listing names the exact
+  // number typed (title, tags or SKU, not a fragment of it), we sell it: show that listing.
+  // A short or all-digit number is left alone, so an HVAC part number never pulls in a lamp.
+  const lampHits = [];
+  for (const group of unnamedCodes) {
+    const code = squishCode(group.asked);
+    if (code.length < 5 || !(/[a-z]/.test(code) ? /\d/.test(code) : code.length >= 7)) continue;
+    for (const product of projectorPool.values()) {
+      if (!namesCode(product, group.asked) || lampHits.some((hit) => hit.product === product)) continue;
+      lampHits.push({ product, asked: group.asked });
+    }
+  }
+  const lampNamedCodes = unnamedCodes.filter((group) => lampHits.some((hit) => hit.asked === group.asked));
+  const lampProducts = rankProductsForQuery(lampHits.map((hit) => hit.product), rankText, LAMP_LISTINGS_IN_HVAC);
+  const lampHandles = new Set(lampProducts.map((product) => product.handle));
+  const stillUnnamed = unnamedCodes.filter((group) => !lampNamedCodes.includes(group));
+
   // A number no listing names may be the customer's unit model: look for listings made for
   // the series it belongs to (unitModelPrefixes). One extra search, only on these turns.
   const unitFits = [];
-  for (const group of unnamedCodes.slice(0, UNIT_MODEL_CODES)) {
+  for (const group of stillUnnamed.slice(0, UNIT_MODEL_CODES)) {
     const prefixes = unitModelPrefixes(group.asked);
     if (!prefixes.length) continue;
     const found = await runSearch(prefixes.join(" OR ")).catch(() => []);
@@ -2211,12 +2243,13 @@ async function searchProductContext(conversation, options = {}) {
     .sort((a, b) => seriesLength.get(b.handle) - seriesLength.get(a.handle))
     .slice(0, SHOPIFY_CONTEXT_PRODUCTS);
   const fitHandles = new Set(fitProducts.map((product) => product.handle));
-  const fittedCodes = unnamedCodes.filter((group) => unitFits.some((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle)));
-  const unfittedCodes = unnamedCodes.filter((group) => !fittedCodes.includes(group));
+  const fittedCodes = stillUnnamed.filter((group) => unitFits.some((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle)));
+  const unfittedCodes = stillUnnamed.filter((group) => !fittedCodes.includes(group));
 
   const products = [
-    ...fitProducts,
-    ...rankProductsForQuery(matched.filter((product) => !fitHandles.has(product.handle)), rankText, SHOPIFY_CONTEXT_PRODUCTS)
+    ...lampProducts,
+    ...fitProducts.filter((product) => !lampHandles.has(product.handle)),
+    ...rankProductsForQuery(matched.filter((product) => !fitHandles.has(product.handle) && !lampHandles.has(product.handle)), rankText, SHOPIFY_CONTEXT_PRODUCTS)
   ].slice(0, SHOPIFY_CONTEXT_PRODUCTS);
   // Lamp finder only: the air-filter lookup rides alongside the ordinary results. The HVAC
   // finder never reaches this, so its context is byte-for-byte what it was.
@@ -2253,6 +2286,11 @@ async function searchProductContext(conversation, options = {}) {
       ? `Note: "${v.asked}" matched a listing once a letter O was read as a zero. Name the number exactly as the listing shows it and ask the customer to confirm it is the number on their part.`
       : `Note: "${v.asked}" is the same part number as a listing below, written with different spacing or dashes. That listing IS the part the customer asked for - not a "closest match". Call it by the listing's own number.`);
   }
+  for (const group of lampNamedCodes) {
+    const listed = lampProducts.filter((product) => namesCode(product, group.asked));
+    if (!listed.length) continue;
+    lines.push(`Note: "${group.asked}" is a projector part number, and we DO sell it: ${listed.map((product) => product.title).join("; ")}. Do not say we don't list it. This is the HVAC finder, but the customer typed that exact number, so give them the listing below (link, price, availability). Projector lamps and filters ship to the customer; there is no local pickup for them. For any other projector lamp or filter question, point them to the Projector Lamp Finder: ${LAMP_FINDER_PAGE}`);
+  }
   for (const group of fittedCodes) {
     const fits = unitFits.filter((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle));
     const series = [...new Set(fits.map((fit) => fit.series.toUpperCase()))].join(" / ");
@@ -2265,6 +2303,8 @@ async function searchProductContext(conversation, options = {}) {
   // exact part into a "closest match" because the title lacks the "/U".
   for (const { asked, bare } of prefixed) {
     if (!usedQueries.some((q) => q.split(" ").includes(bare)) || !products.some((p) => namesCode(p, bare))) continue;
+    // "LMP" in LMPH210 and "ELP" in ELPLP43 are part of a lamp's own number, not a maker code.
+    if (lampNamedCodes.some((group) => squishCode(group.asked) === squishCode(asked))) continue;
     // Never name the supplier: "a distributor catalog number" is all the customer needs to hear.
     lines.push(`Note: "${asked}" is a distributor catalog number - the maker code "${asked.slice(0, 3)}" in front of the part number "${bare}". A listing that names ${bare} IS the part the customer asked for. Call it by the listing's own number (${bare}); do not say it is listed as "${asked}".`);
   }
