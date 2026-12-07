@@ -43,6 +43,10 @@ const CATALOG = [
   P("Heil Quaker/ICP 1176902 Gas Furnace Limit Switch, for N8MS", "1176902"),
   P("Carlin 66795S Oil Burner Nozzle Line Heater Kit, for EZ1/EZ2/EZ3", "66795S"),
   P("Goodman 2509503 Bracket For Rollout Switch", "2509503"),
+  // one lamp sold under its own number and under the projectors it fits (number in the description only)
+  P("Sony LMP-H210 Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18044"),
+  P("Sony VPL-HW45ES Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18045", { description: "Fits These Projector Models Sony VPL-HW45ES Sony VPL-HW65ES. Lamp part number LMP-H210." }),
+  P("Sony VPL-HW65ES Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18046", { description: "Fits These Projector Models Sony VPL-HW45ES Sony VPL-HW65ES. Lamp part number LMP-H210." }),
 ];
 const index = (p) => { const toks = new Set(); for (const f of [p.title, p.variants.nodes[0].sku, ...p.tags, p.description]) for (const w of String(f).toLowerCase().split(/\s+/)) { const c = w.replace(/^[^a-z0-9]+|[^a-z0-9+]+$/g, ""); if (!c) continue; toks.add(c.replace(/[^a-z0-9]/g, "")); for (const piece of c.split(/[^a-z0-9]+/)) if (piece) toks.add(piece); } return toks; };
 const IDX = CATALOG.map((p) => [p, index(p)]);
@@ -111,6 +115,10 @@ const CASES = [
   ["ELPLP43", "hvac", "elplp43", "we do sell it"],
   ["do you have the ELPLP43", "hvac", "elplp43", "we do sell it"],
   ["ELPLP 43", "hvac", "elplp43", "we do sell it"],
+  // ...and the listings that name it only in their description (Sony VPL-HW65ES for LMP-H210, 2026-12-07)
+  ["LMP-H210", "hvac", "lmp-h210", "vpl-hw65es replacement projector lamp"],
+  ["do you have LMP-H210?", "hvac", "lmp-h210", "the same lmp-h210 lamp"],
+  ["LMP-H210", "lamp", "lmp-h210", "vpl-hw65es replacement projector lamp"],
   // ...but a lamp's fragment, or a short number with no projector maker, still shows nothing
   ["LAMP 024", "hvac", null],
   ["mitsubishi tw10", "hvac", null],

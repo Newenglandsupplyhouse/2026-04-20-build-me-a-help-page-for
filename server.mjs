@@ -2233,11 +2233,17 @@ async function searchProductContext(conversation, options = {}) {
   const lampNumberFits = (code, product) =>
     (code.length >= 5 && (/[a-z]/.test(code) ? /\d/.test(code) : code.length >= 7))
     || (code.length === 4 && /[a-z]/.test(code) && /\d/.test(code) && Boolean(projectorMaker) && squishCode(product.title).includes(projectorMaker));
+  // The same lamp is often listed again under each projector it fits, with the lamp number
+  // only in the description ("Sony VPL-HW65ES ... Lamp part number LMP-H210", 2026-12-07):
+  // those count too, but not for a number typed with a space, and they rank after a
+  // listing whose title names the number (extraLetters below).
+  const lampNamesOrDescribes = (product, group) => namesCode(product, group.asked)
+    || (!group.spaced && describesAnyForm(product, [squishCode(group.asked)]));
   const lampHits = [];
   for (const group of lampAsks) {
     const code = squishCode(group.asked);
     for (const product of projectorPool.values()) {
-      if (!lampNumberFits(code, product) || !namesCode(product, group.asked) || lampHits.some((hit) => hit.product === product)) continue;
+      if (!lampNumberFits(code, product) || !lampNamesOrDescribes(product, group) || lampHits.some((hit) => hit.product === product)) continue;
       if (group.spaced && !startsAWord(product, code)) continue;
       lampHits.push({ product, asked: group.asked });
     }
@@ -2321,9 +2327,11 @@ async function searchProductContext(conversation, options = {}) {
       : `Note: "${v.asked}" is the same part number as a listing below, written with different spacing or dashes. That listing IS the part the customer asked for - not a "closest match". Call it by the listing's own number.`);
   }
   for (const group of lampNamedCodes) {
-    const listed = lampProducts.filter((product) => namesCode(product, group.asked));
+    const listed = lampProducts.filter((product) => lampNamesOrDescribes(product, group));
     if (!listed.length) continue;
-    lines.push(`Note: "${group.asked}" is a projector part number, and we DO sell it: ${listed.map((product) => product.title).join("; ")}. Do not say we don't list it. This is the HVAC finder, but the customer typed that exact number, so give them the listing below (link, price, availability). Projector lamps and filters ship to the customer; there is no local pickup for them. For any other projector lamp or filter question, point them to the Projector Lamp Finder: ${LAMP_FINDER_PAGE}`);
+    const underProjector = listed.filter((product) => !namesCode(product, group.asked));
+    const sameLamp = underProjector.length ? ` ${underProjector.map((product) => product.title).join("; ")} ${underProjector.length > 1 ? "are" : "is"} the same ${group.asked} lamp, listed under the projector it fits (its description names ${group.asked}).` : "";
+    lines.push(`Note: "${group.asked}" is a projector part number, and we DO sell it: ${listed.map((product) => product.title).join("; ")}.${sameLamp} Do not say we don't list it. This is the HVAC finder, but the customer typed that exact number, so give them the listing below (link, price, availability). Projector lamps and filters ship to the customer; there is no local pickup for them. For any other projector lamp or filter question, point them to the Projector Lamp Finder: ${LAMP_FINDER_PAGE}`);
   }
   for (const group of fittedCodes) {
     const fits = unitFits.filter((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle));
