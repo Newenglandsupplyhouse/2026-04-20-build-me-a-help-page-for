@@ -2331,7 +2331,7 @@ async function searchProductContext(conversation, options = {}) {
     if (!listed.length) continue;
     const underProjector = listed.filter((product) => !namesCode(product, group.asked));
     const sameLamp = underProjector.length ? ` ${underProjector.map((product) => product.title).join("; ")} ${underProjector.length > 1 ? "are" : "is"} the same ${group.asked} lamp, listed under the projector it fits (its description names ${group.asked}).` : "";
-    lines.push(`Note: "${group.asked}" is a projector part number, and we DO sell it: ${listed.map((product) => product.title).join("; ")}.${sameLamp} Do not say we don't list it. This is the HVAC finder, but the customer typed that exact number, so give them the listing below (link, price, availability). Projector lamps and filters ship to the customer; there is no local pickup for them. For any other projector lamp or filter question, point them to the Projector Lamp Finder: ${LAMP_FINDER_PAGE}`);
+    lines.push(`Note: "${group.asked}" is a projector part number, and we DO sell it: ${listed.map((product) => product.title).join("; ")}.${sameLamp} Do not say we don't list it. This is the HVAC finder, but the customer typed that exact number, so give them the listing below (link, price, availability). Projector lamps and filters ship to the customer; there is no local pickup for them. End the reply by telling them our Projector Lamp Finder is the place to look up other projector lamps and filters, with its link: ${LAMP_FINDER_PAGE}`);
   }
   for (const group of fittedCodes) {
     const fits = unitFits.filter((fit) => fit.asked === group.asked && fitHandles.has(fit.product.handle));

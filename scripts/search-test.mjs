@@ -119,6 +119,8 @@ const CASES = [
   ["LMP-H210", "hvac", "lmp-h210", "vpl-hw65es replacement projector lamp"],
   ["do you have LMP-H210?", "hvac", "lmp-h210", "the same lmp-h210 lamp"],
   ["LMP-H210", "lamp", "lmp-h210", "vpl-hw65es replacement projector lamp"],
+  // ...and always closes by naming the Projector Lamp Finder with its link (live replies left it out, 2026-12-07)
+  ["LMP-H210", "hvac", "lmp-h210", "end the reply by telling them our projector lamp finder is the place to look up other projector lamps and filters, with its link: https://newenglandsupplyhouse.com/pages/projector-lamp-finder"],
   // ...but a lamp's fragment, or a short number with no projector maker, still shows nothing
   ["LAMP 024", "hvac", null],
   ["mitsubishi tw10", "hvac", null],
