@@ -184,7 +184,7 @@ async function askCartService(items, env) {
   return payload.results;
 }
 
-function etTime(iso) {
+export function etTime(iso) {
   const at = iso ? new Date(iso) : new Date();
   return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(at) + " ET";
 }
