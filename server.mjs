@@ -14,6 +14,7 @@ import {
   isPhotoAsk, PHOTO_BUTTON_NOTE, photoOffer, photoRequestRejection, startPhotoRequest, photoRequestStatus,
   workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary
 } from "./photo-request.mjs";
+import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
 import { gateProductLinks, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
@@ -2805,11 +2806,53 @@ async function readJsonBody(request, maxBytes = 80 * 1048576) {
   return JSON.parse(raw || "{}");
 }
 
+// /api/pdp-stock-check and /api/pdp-stock-alert. Data only; the wording is the theme's.
+async function handlePdpStock(request, response, pathname) {
+  const origin = String(request.headers.origin || "");
+  const reply = (status, payload) => {
+    response.writeHead(status, {
+      ...pdpCorsHeaders(origin),
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    });
+    response.end(JSON.stringify(payload));
+  };
+  if (request.method === "OPTIONS") {
+    response.writeHead(204, pdpCorsHeaders(origin, true));
+    response.end();
+    return;
+  }
+  if (request.method !== "POST") { reply(405, { error: "Method not allowed." }); return; }
+  // A browser call from another site is refused before anything is read.
+  if (pdpOriginRefused(origin)) { reply(403, { error: "Not allowed." }); return; }
+  const isCheck = pathname === PDP_CHECK_PATH;
+  try {
+    const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim()
+      || request.socket.remoteAddress || "unknown";
+    const parsed = await readJsonBody(request, 4 * 1024);
+    const args = { handle: parsed.handle, email: parsed.email, ip, test: parsed.test === true };
+    const { body, log } = isCheck ? await pdpStockCheck(args) : await pdpStockAlert(args);
+    reply(200, body);
+    if (log) logChatToCrm([{ role: "user", content: log.question }], log.answer, log.usedTools, [], log.sessionId, "pdp", null);
+  } catch (error) {
+    reply(isCheck ? 200 : 500, isCheck
+      ? pdpReading(null)
+      : { ok: false, error: "Something went wrong. Please try again in a minute." });
+  }
+}
+
 await loadEnvFile();
 
 const server = createServer(async (request, response) => {
   const origin = getAllowedOrigin(request.headers.origin);
   const requestUrl = new URL(request.url || "/", "http://localhost");
+
+  // Product page "Check live stock" (pdp-stock.mjs). Its own CORS: the storefront origins
+  // only, so it is answered before the generic OPTIONS handler below.
+  if (PDP_PATHS.has(requestUrl.pathname)) {
+    await handlePdpStock(request, response, requestUrl.pathname);
+    return;
+  }
 
   if (request.method === "OPTIONS") {
     response.writeHead(204, {
