@@ -47,6 +47,10 @@ const CATALOG = [
   P("Sony LMP-H210 Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18044"),
   P("Sony VPL-HW45ES Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18045", { description: "Fits These Projector Models Sony VPL-HW45ES Sony VPL-HW65ES. Lamp part number LMP-H210." }),
   P("Sony VPL-HW65ES Replacement Projector Lamp with Original Bulb Inside", "NESPFPOEM18046", { description: "Fits These Projector Models Sony VPL-HW45ES Sony VPL-HW65ES. Lamp part number LMP-H210." }),
+  // TV lamps, and the HVAC lamps the HVAC finder offered for a TV instead (2026-12-09)
+  P("Toshiba 56HM66 Replacement TV Lamp With Original Phoenix Bulb Inside", "56HM66-LAMP", { tags: ["56HM66", "Toshiba", "TV Lamp"] }),
+  P("Toshiba 56HM16 Replacement TV Lamp With Original Phoenix Bulb Inside", "56HM16-LAMP", { tags: ["56HM16", "Toshiba", "TV Lamp"] }),
+  P("Carrier UVLCC1LP1020 UV Lamp, 1 Lamp", "UVLCC1LP1020"),
 ];
 const index = (p) => { const toks = new Set(); for (const f of [p.title, p.variants.nodes[0].sku, ...p.tags, p.description]) for (const w of String(f).toLowerCase().split(/\s+/)) { const c = w.replace(/^[^a-z0-9]+|[^a-z0-9+]+$/g, ""); if (!c) continue; toks.add(c.replace(/[^a-z0-9]/g, "")); for (const piece of c.split(/[^a-z0-9]+/)) if (piece) toks.add(piece); } return toks; };
 const IDX = CATALOG.map((p) => [p, index(p)]);
@@ -124,6 +128,13 @@ const CASES = [
   // ...but a lamp's fragment, or a short number with no projector maker, still shows nothing
   ["LAMP 024", "hvac", null],
   ["mitsubishi tw10", "hvac", null],
+  // a TV or projector lamp asked for in words in the HVAC finder is answered from the lamp catalog (Toshiba 56HM66, 2026-12-09)
+  ["Do you have a replacement lamp and housing for a Toshiba 56HM 66 DLP TV with original Phoenix lamp?", "hvac", "toshiba 56hm66", "not a heating or cooling part"],
+  ["lamp for toshiba 56HM66 tv", "hvac", "toshiba 56hm66", "projector lamp finder"],
+  ["Do you have a replacement lamp and housing for a Toshiba 56HM 66 DLP TV with original Phoenix lamp?", "lamp", "toshiba 56hm66"],
+  // ...while HVAC lamp questions are unchanged
+  ["carrier uv lamp", "hvac", "carrier uvlcc1lp1020"],
+  ["UVLCC1LP1020 lamp", "hvac", "carrier uvlcc1lp1020"],
 ];
 let fail = 0;
 for (const [msg, tool, want, mustSay] of CASES) {
@@ -137,6 +148,9 @@ for (const [msg, tool, want, mustSay] of CASES) {
 const U = (content) => ({ role: "user", content }), A = (content) => ({ role: "assistant", content });
 const CONVS = [
   [[U("I have a York furnace"), A("Which part do you need?"), U("I need the igniter")], "hvac", "york s1-025-32625-000", "equipment is york"],
+  // a TV lamp question carries to a follow-up that names no heating part, and stops when one does
+  [[U("I need a lamp for my Toshiba TV"), A("What is the model?"), U("56HM66")], "hvac", "toshiba 56hm66", "not a heating or cooling part"],
+  [[U("I need a lamp for my Toshiba TV"), A("ok"), U("I also need a furnace igniter")], "hvac", "furnace", null, "not a heating or cooling part"],
   [[U(""), A("That is a York gas furnace - model YP9C060B12MP12CA."), U("igniter")], "hvac", "york s1-025-32625-000", "equipment is york"],
   [[U("York YP9C060B12MP12CA")], "hvac", null, "options: york blower motor | york inducer motor | york igniter"],
   [[U("my furnace is a York"), A("What do you need?"), U("YP9C060B12MP12CA")], "hvac", null, "options: york blower motor"],

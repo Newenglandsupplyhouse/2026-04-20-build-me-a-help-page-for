@@ -1338,6 +1338,36 @@ const LAMP_LISTINGS_IN_HVAC = 3;
 // Toshiba, Hitachi, Sharp and Sanyo also make mini-splits, so they are left out.
 const PROJECTOR_ONLY_MAKERS = /(?<![a-z0-9])(nec|epson|benq|optoma|infocus|viewsonic|sony|vivitek|christie|barco|jvc|runco|yamaha|acer|dell|canon|casio|boxlight|eiki|planar|proxima|dukane|sim2|ricoh)(?![a-z0-9])/i;
 
+// A TV or projector lamp question typed into the HVAC finder, said in words. "a replacement
+// lamp and housing for a Toshiba 56HM 66 DLP TV with original Phoenix lamp" (2026-12-09)
+// named no lamp number the lamp check reads (the model came with a space, and Toshiba also
+// makes mini-splits), so every TV lamp listing was thrown out and the reply offered Lennox UV
+// lamps "of the same type" - while we sell the Toshiba 56HM66 lamp, in stock, and the lamp
+// finder answers the same question with it. A projector, a DLP or rear-projection set, or a
+// TV / television together with a lamp or bulb: no heating or cooling question says any of
+// these (604 logged HVAC questions since 2026-08-19, and this one is the only one that does).
+const SCREEN_SET = /(?<![a-z0-9])(?:projectors?|dlp|rear[\s-]?projection|projection\s+(?:tv|television)s?)(?![a-z0-9])/i;
+const TV_SET = /(?<![a-z0-9])(?:tvs?|televisions?)(?![a-z0-9])/i;
+const LIGHT_WORD = /(?<![a-z0-9])(?:lamps?|bulbs?|light\s+source)(?![a-z0-9])/i;
+function isScreenLampText(text) {
+  const t = String(text || "");
+  return SCREEN_SET.test(t) || (TV_SET.test(t) && LIGHT_WORD.test(t));
+}
+// The question this turn, or an earlier one when this turn names no heating or cooling part
+// ("it's a 56HM 66", "and the filter?").
+const SCREEN_FOLLOW_UP_WORDS = new Set(["housing", "filter", "air"]);
+function isScreenLampAsk(conversation) {
+  const asked = (conversation || []).filter((m) => m?.role === "user" && m.content).map((m) => String(m.content));
+  const latest = asked[asked.length - 1] || "";
+  if (isScreenLampText(latest)) return true;
+  if (!asked.slice(0, -1).some(isScreenLampText)) return false;
+  return !latest.toLowerCase().split(/[^a-z0-9]+/).some((w) => {
+    const one = w.replace(/s$/, "");
+    return !SCREEN_FOLLOW_UP_WORDS.has(one) && (GENERIC_TERMS.has(w) || GENERIC_TERMS.has(one));
+  });
+}
+const SCREEN_LAMP_IN_HVAC_NOTE = `Note: the customer is asking about a TV or projector lamp, not a heating or cooling part. This is the HVAC finder, so the results below come from our projector and TV lamp catalog, and only from it. Answer from them: give the one listing whose title names the customer's own TV or projector model (a model typed with a space or a dash, like "56HM 66", is the same model as "56HM66"), with its link, price and availability. When more than one listing names it, pick by lamp type: the maker's own (OEM) lamp, then an original bulb in a replacement housing, then a compatible lamp; a lamp with its housing before a bare bulb. A listing for a different model is the wrong lamp: never offer it as a match or an alternative. Never offer a heating or cooling part (a UV lamp, a lamp clip, an air purifier bulb) for a TV or projector. If the customer has not named their TV or projector model yet, do not list any product: ask for the model (it is on the label on the back of the set). If no listing names their model, say plainly that we do not list a lamp for it. Projector and TV lamps ship to the customer; there is no local pickup for them. End the reply by telling them our Projector Lamp Finder is the place to look up projector and TV lamps and filters, with its link: ${LAMP_FINDER_PAGE}`;
+
 // "No. 1", "No1", "#1", "number 40": the way heating parts are named on the box and in the
 // trade (Vent-Rite No. 1, Hoffman No. 40). Our titles carry the bare number ("Vent-Rite 1
 // Radiator Vent"). "ventrite no1" (2026-11-15) read "no1" as a part number, so the site
@@ -1964,6 +1994,14 @@ const MODEL_NUMBER_PART_TYPES = [
 // latest message, so "York furnace, model YP9C..." followed by "I need the igniter" searched
 // "igniter" alone, and a bare unit model number got "not listed" and the chat ended there.
 async function getShopifyProductContext(conversation, options = {}) {
+  // HVAC finder, TV or projector lamp question (isScreenLampAsk): search the way the lamp
+  // finder does, and tell the model where these results came from.
+  if ((options.tool || "hvac") === "hvac" && isScreenLampAsk(conversation)) {
+    const lamp = await searchProductContext(conversation, { ...options, tool: "lamp" });
+    if (!lamp) return lamp;
+    const [first, ...rest] = lamp.text.split("\n");
+    return { ...lamp, text: [first, SCREEN_LAMP_IN_HVAC_NOTE, ...rest].join("\n") };
+  }
   const base = await searchProductContext(conversation, options);
   if ((options.tool || "hvac") !== "hvac" || !base) return base;
   try {
