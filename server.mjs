@@ -3339,6 +3339,12 @@ const server = createServer(async (request, response) => {
       } else if (wantsDocuments && namedSpecificModel) {
         finalReply = `${base}\n\nI'm not finding a document on file that matches that exact model — double-check the model number and I'll take another look.`.trim();
       }
+      // A TV or projector lamp question in the HVAC finder (isScreenLampAsk) always ends by
+      // naming the Projector Lamp Finder. The note asks for it, and the model still left it out
+      // of one of the first two live replies (2026-12-10), so it is added here when missing.
+      if (tool === "hvac" && isScreenLampAsk(conversation) && !finalReply.includes(LAMP_FINDER_PAGE)) {
+        finalReply = `${finalReply}\n\nFor other projector and TV lamps and filters, use our Projector Lamp Finder: ${LAMP_FINDER_PAGE}`;
+      }
 
       // Every product link must open a real page (link-gate.mjs): one the search handed the
       // model is kept, any other is looked up, and a dead one is pointed at the listing it was
