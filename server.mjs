@@ -18,6 +18,8 @@ import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCh
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
 import { gateProductLinks, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
+import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
+import { openaiModel } from "./openai-model.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2523,7 +2525,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   }
 
   const config = cfg || loadConfig();
-  const model = config.model || process.env.OPENAI_MODEL || "gpt-5-mini";
+  const model = openaiModel(config.model, process.env.OPENAI_MODEL);
   const reasoningEffort = resolveReasoningEffort(config);
   const vectorStoreId = process.env.OPENAI_VECTOR_STORE_ID;
   const enableWebSearch = !!config.enableWebSearch;
@@ -2545,6 +2547,8 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     });
   }
 
+  // The Help Finder answers from our FAQ text only: photos are neither read nor passed on.
+  const isHelp = options.tool === "help";
   const input = conversation.map((message) => ({
     role: message.role,
     content: [
@@ -2553,7 +2557,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
         text: message.content
       },
       // customer photo attachments (nameplate shots etc.) ride along as vision inputs
-      ...(message.role === "user" && Array.isArray(message.images)
+      ...(!isHelp && message.role === "user" && Array.isArray(message.images)
         ? message.images.slice(0, 3)
             .filter((u) => typeof u === "string" && u.startsWith("data:image/"))
             .map((u) => ({ type: "input_image", image_url: u }))
@@ -2564,21 +2568,24 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   // A customer's photo is read first, so the search runs on what it says (photo-reader.mjs).
   // null on every turn without a photo, and then nothing extra is called.
   const latestUser = [...conversation].reverse().find((m) => m && m.role === "user");
-  const photoRead = await readCustomerPhotos(latestUser, {
+  const photoRead = isHelp ? null : await readCustomerPhotos(latestUser, {
     apiKey,
-    model: process.env.OPENAI_MODEL || "gpt-5-mini"
+    model: openaiModel(process.env.OPENAI_MODEL)
   }).catch(() => null);
-  const shopifyContext = await getShopifyProductContext(conversation, { tool: options.tool, photoRead });
+  // The Help Finder's material is the matching FAQ entries (help-finder.mjs), never the catalog.
+  const shopifyContext = isHelp
+    ? await getFaqContext(conversation)
+    : await getShopifyProductContext(conversation, { tool: options.tool, photoRead });
   // A stock question: point the customer at the live-check button instead of letting the
   // model imply it checked anything. Only on these turns, so every other answer is unchanged.
-  if (isStockAsk(getLatestUserMessage(conversation))) {
+  if (!isHelp && isStockAsk(getLatestUserMessage(conversation))) {
     // Names any part this chat already read as out of stock: no button is offered again
     // for it, so the model must not send the customer to one.
     input.unshift({ role: "system", content: [{ type: "input_text", text: stockNoteFor(conversation) }] });
   }
   // A request to see a part: point at the "Show product photos" button (HVAC finder only; see photo-request.mjs).
   // Not when the customer is the one sending a photo ("here's a picture of the part").
-  if (options.tool !== "lamp" && !photoRead && isPhotoAsk(getLatestUserMessage(conversation))) {
+  if (options.tool !== "lamp" && !isHelp && !photoRead && isPhotoAsk(getLatestUserMessage(conversation))) {
     input.unshift({ role: "system", content: [{ type: "input_text", text: PHOTO_BUTTON_NOTE }] });
   }
   const photoNote = photoContextNote(photoRead);
@@ -2640,7 +2647,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
 
   return {
     payload,
-    usedSources: shopifyContext?.text ? ["shopify"] : [],
+    usedSources: shopifyContext?.text ? [isHelp ? "faq" : "shopify"] : [],
     // null = the catalog search didn't run (no store credentials, or nothing to search on)
     catalog: shopifyContext ? { query: shopifyContext.searchQuery || "", handles: shopifyContext.handles || [] } : null,
     photoRead
@@ -2712,7 +2719,7 @@ function renderFinderPage(template, cfg, tool = "hvac") {
     // The <title> is what the browser tab, a bookmark and a share preview show.
     // It was a hardcoded HVAC string, so /lamp-finder announced itself as the HVAC tool.
     .replace("__CFG_TITLE__", escapeHtmlServer(
-      tool === "lamp" ? "Projector Lamp Finder" : "HVAC Parts & Diagnostic Assistant"));
+      tool === "lamp" ? "Projector Lamp Finder" : tool === "help" ? "AI Help Finder" : "HVAC Parts & Diagnostic Assistant"));
 }
 
 // Tap-to-answer: finder.html turns a final "Options: A | B" line into buttons. The rule
@@ -2911,9 +2918,9 @@ const server = createServer(async (request, response) => {
   // Both finder tools render the same page shell; the config decides the wording
   // and the `tool` field decides which brain answers. /finder stays the HVAC tool
   // so every existing storefront link and bookmark is untouched.
-  const finderRoute = requestUrl.pathname.match(/^\/(finder|lamp-finder)\/?$/);
+  const finderRoute = requestUrl.pathname.match(/^\/(finder|lamp-finder|help-finder)\/?$/);
   if (request.method === "GET" && finderRoute) {
-    const tool = finderRoute[1] === "lamp-finder" ? "lamp" : "hvac";
+    const tool = finderRoute[1] === "lamp-finder" ? "lamp" : finderRoute[1] === "help-finder" ? "help" : "hvac";
     // 2026-10-27: this shell only ever renders inside the storefront iframe. Keep Google on
     // the storefront pages (/pages/parts-finder, /pages/projector-lamp-finder), which carry
     // the real copy, canonical and internal links — never on this bare onrender.com copy.
@@ -3184,6 +3191,13 @@ const server = createServer(async (request, response) => {
   // still iframe it. The buildChatbase*/proxyChatbaseRequest/injectChatbaseOverrides
   // helpers above are unused dead code and can be pruned in a follow-up.
 
+  // What the Help Finder has read: entry and page counts and when. No content, no secrets.
+  if (request.method === "GET" && requestUrl.pathname === "/api/help-finder/status") {
+    try { await loadFaqs(); } catch { /* the status below says what is loaded */ }
+    sendJson(response, 200, faqStatus(), origin);
+    return;
+  }
+
   if (request.method === "POST" && requestUrl.pathname === "/api/chat") {
     // Declared outside the try so the catch below knows whether headers already went
     // out — once the stream is open a failure has to be reported as an SSE event, not
@@ -3252,7 +3266,7 @@ const server = createServer(async (request, response) => {
       // The document library is HVAC literature only — there are no projector-lamp
       // manuals in it. Running it for the lamp tool could only attach an unrelated
       // HVAC PDF, so it stays off there and the lamp prompt says so plainly.
-      const wantsDocuments = tool !== "lamp" && isDocumentRequest(conversation);
+      const wantsDocuments = tool !== "lamp" && tool !== "help" && isDocumentRequest(conversation);
 
       // Documents are surfaced ONLY here — the model has no document tool, so it
       // never narrates PDFs and can't contradict what we actually attach. We hit
@@ -3277,7 +3291,7 @@ const server = createServer(async (request, response) => {
             docQuery,
             process.env.OPENAI_VECTOR_STORE_ID,
             process.env.OPENAI_API_KEY,
-            process.env.OPENAI_MODEL || "gpt-5-mini",
+            openaiModel(process.env.OPENAI_MODEL),
             resolveReasoningEffort(cfg)
           ).catch(() => [])
         : Promise.resolve([]);
@@ -3355,16 +3369,20 @@ const server = createServer(async (request, response) => {
         search: (term) => storefrontSearchHandles(term)
       }).catch(() => null);
       if (linkGate) finalReply = linkGate.reply;
+      // Help Finder: a link to an FAQ entry that does not exist is cut back to its page.
+      const faqGate = tool === "help" ? gateFaqLinks(finalReply) : null;
+      if (faqGate) finalReply = faqGate.reply;
       const linkNote = linkGate && (linkGate.repaired.length || linkGate.removed.length)
         ? ` [link-gate${linkGate.repaired.map((r) => ` fixed ${r.from}->${r.to}`).join("")}${linkGate.removed.map((h) => ` removed ${h}`).join("")}]`
         : "";
+      const faqNote = faqGate && faqGate.fixed.length ? ` [faq-gate cut ${faqGate.fixed.join(" ")}]` : "";
 
       // "Check real-time stock" button: offered for the in-stock products this reply links.
       // Nothing is checked until the customer taps it (POST /api/stock-check).
-      const stockCheck = await stockCheckOffer(conversation, finalReply, getLatestUserMessage(conversation))
+      const stockCheck = tool === "help" ? null : await stockCheckOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
       // "Show product photos" button: only when the customer asked to see a part (photo-request.mjs).
-      const photos = tool === "lamp" ? null : await photoOffer(conversation, finalReply, getLatestUserMessage(conversation))
+      const photos = tool === "lamp" || tool === "help" ? null : await photoOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
 
       const result = {
@@ -3386,7 +3404,7 @@ const server = createServer(async (request, response) => {
       }
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
-        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${faqNote}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
@@ -3514,6 +3532,7 @@ const server = createServer(async (request, response) => {
 const port = Number(process.env.PORT || 3000);
 server.listen(port, () => {
   console.log(`Help page server running at http://localhost:${port}`);
+  loadFaqs().then((e) => console.log(`help finder: read ${e.length} FAQ entries`)).catch((error) => console.error(`help finder: FAQ read failed: ${error.message}`));
   for (const tool of TOOLS) {
     try {
       if (ensureBaseline(tool)) console.log(`config history: recorded the live ${tool} config as its starting point`);

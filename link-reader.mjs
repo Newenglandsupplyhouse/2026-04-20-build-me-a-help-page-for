@@ -21,6 +21,7 @@ import https from "node:https";
 import net from "node:net";
 import zlib from "node:zlib";
 import { lookup as dnsLookup } from "node:dns";
+import { openaiModel } from "./openai-model.mjs";
 
 const OWN_HOSTS = /(^|\.)newenglandsupplyhouse\.com$|\.myshopify\.com$|(^|\.)shopify-help-chat\.onrender\.com$/i;
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+/gi;
@@ -189,7 +190,7 @@ async function lookUpPage(url, { apiKey, model }) {
       signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: model || "gpt-5-mini",
+        model: openaiModel(model),
         store: false,
         reasoning: { effort: "low" },
         tools: [{ type: "web_search" }],
