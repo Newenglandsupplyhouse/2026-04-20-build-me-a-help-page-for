@@ -1,3 +1,4 @@
+import { openaiModel } from "./openai-model.mjs";
 // What a customer's photo says, read before the catalog search runs.
 //
 // A photo sent with nothing typed reaches the finder as "Here's a photo of my part — can you
@@ -72,7 +73,7 @@ export async function readCustomerPhotos(message, { apiKey, model } = {}) {
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: model || "gpt-5-mini",
+        model: openaiModel(model),
         store: false,
         reasoning: { effort: "low" },
         instructions: INSTRUCTIONS,
