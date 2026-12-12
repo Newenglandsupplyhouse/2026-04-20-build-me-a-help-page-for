@@ -251,10 +251,12 @@ export async function getFaqContext(conversation, opts = {}) {
 // anchor still opens the page, but at the top, which reads as "the bot sent me nowhere".
 // Unknown anchors are cut back to the page itself; links to other pages are left alone.
 export function gateFaqLinks(reply) {
+  // The entries reach the model as "LINK: <url>"; it sometimes copies the label into its answer.
+  const text = String(reply || "").replace(/^([ \t]*(?:[-*][ \t]*)?)LINK:[ \t]*(?=\[|https?:)/gm, "$1");
   const known = new Set(cache.entries.map((e) => `${e.page}#${e.id}`));
-  if (!known.size) return { reply, fixed: [] };
+  if (!known.size) return { reply: text, fixed: [] };
   const fixed = [];
-  const out = String(reply || "").replace(/(https:\/\/newenglandsupplyhouse\.com\/pages\/)([a-z0-9-]+)#([A-Za-z0-9_-]+)/g, (all, base, handle, id) => {
+  const out = text.replace(/(https:\/\/newenglandsupplyhouse\.com\/pages\/)([a-z0-9-]+)#([A-Za-z0-9_-]+)/g, (all, base, handle, id) => {
     if (!FAQ_PAGES.some((p) => p.handle === handle)) return all;
     if (known.has(`${handle}#${id}`)) return all;
     fixed.push(`${handle}#${id}`);
