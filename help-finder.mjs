@@ -13,6 +13,7 @@ const STORE = "https://newenglandsupplyhouse.com";
 export const FAQ_PAGES = [
   { handle: "hvac-troubleshooting-faq", name: "HVAC Troubleshooting FAQ" },
   { handle: "equipment-troubleshooting-faq", name: "Chipper, Stump Grinder & Equipment Troubleshooting FAQ" },
+  { handle: "diesel-fault-codes-spn-fmi", name: "Diesel Fault Codes (SPN & FMI)" },
   { handle: "catalytic-converter-troubleshooting-faq", name: "Catalytic Converter Troubleshooting FAQ" },
   { handle: "projector-lamp-troubleshooting-faq", name: "Projector Lamp Troubleshooting FAQ" },
 ];
