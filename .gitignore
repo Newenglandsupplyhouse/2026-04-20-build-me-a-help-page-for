@@ -5,3 +5,6 @@ finder-config.json
 lamp-finder-config.json
 config-history/
 __pycache__/
+
+# scripts/search-test.mjs writes a throwaway copy of the server
+.search-test-*.mjs
