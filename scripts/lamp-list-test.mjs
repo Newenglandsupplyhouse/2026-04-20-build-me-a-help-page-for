@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { answerList, bestOf, lampTier, listRejection, listReply, loadIndex, matchLine, readList, readQty, titleModel } from "../lamp-list.mjs";
 
 process.env.SHOPIFY_STORE_DOMAIN = "fake.example"; process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN = "x";
+// Before anything else has loaded the index: the first list after a restart (2026-12-13, "Sanyo projector" was dropped).
+assert.deepEqual(readList("Epson 1980WU\nSanyo projector").map((l) => l.asked), ["Epson 1980WU", "Sanyo projector"]);
 const I = loadIndex();
 
 // ---- quantities

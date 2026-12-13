@@ -183,6 +183,7 @@ const makersIn = (s) => { const w = words(s); return w.filter((t, i) => MAKERS.h
 
 /** The pasted text as one entry per projector. Headings and greetings (no number in them, no maker) are left out. */
 export function readList(text) {
+  loadIndex(); // the maker names come with it, and this is the first thing a fresh server is asked
   let lines = String(text || "").replace(/\r/g, "").split("\n").map((l) => l.trim()).filter(Boolean);
   const at = lines.map((l) => l.match(/^(\d{1,2})\s*[.)]\s+(?=\S)/));
   const nums = at.filter(Boolean).map((m) => Number(m[1]));
