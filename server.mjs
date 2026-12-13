@@ -20,6 +20,7 @@ import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } f
 import { gateProductLinks, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
 import { openaiModel } from "./openai-model.mjs";
+import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2852,6 +2853,32 @@ async function readJsonBody(request, maxBytes = 80 * 1048576) {
 }
 
 // /api/pdp-stock-check and /api/pdp-stock-alert. Data only; the wording is the theme's.
+// "Paste your list of projectors" on /pages/projector-lamp-finder (theme section nesh-lamp-list). Body: { text, sessionId }.
+async function handleLampList(request, response) {
+  const reply = (status, body) => {
+    response.writeHead(status, { ...pdpCorsHeaders(request.headers.origin), "Content-Type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify(body));
+  };
+  if (request.method === "OPTIONS") { response.writeHead(204, pdpCorsHeaders(request.headers.origin, true)); response.end(); return; }
+  if (request.method !== "POST" || pdpOriginRefused(request.headers.origin)) { reply(request.method === "POST" ? 403 : 405, { error: "Not allowed." }); return; }
+  try {
+    const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim()
+      || request.socket.remoteAddress || "unknown";
+    const rejection = listRejection(ip);
+    if (rejection) { reply(429, { error: rejection }); return; }
+    const parsed = await readJsonBody(request, 16 * 1024);
+    const rows = await answerList(String(parsed.text || "").slice(0, 8000));
+    reply(200, { rows });
+    if (rows.length && !String(parsed.sessionId || "").startsWith("TEST-")) {
+      logChatToCrm([{ role: "user", content: `[Projector list] ${rows.map((r) => `${r.asked} x${r.qty}`).join(" | ")}` }], listText(rows),
+        `lamp-list ${rows.filter((r) => r.status === "ok").length} of ${rows.length} in stock`, [], parsed.sessionId, "lamp", null);
+    }
+  } catch (error) {
+    console.error(`lamp list: ${error.message}`);
+    if (!response.headersSent) reply(500, { error: "We couldn't look that up just now. Please try again in a minute." });
+  }
+}
+
 async function handlePdpStock(request, response, pathname) {
   const origin = String(request.headers.origin || "");
   const reply = (status, payload) => {
@@ -2896,6 +2923,11 @@ const server = createServer(async (request, response) => {
   // only, so it is answered before the generic OPTIONS handler below.
   if (PDP_PATHS.has(requestUrl.pathname)) {
     await handlePdpStock(request, response, requestUrl.pathname);
+    return;
+  }
+
+  if (requestUrl.pathname === "/api/lamp-list") {
+    await handleLampList(request, response);
     return;
   }
 
@@ -3319,16 +3351,22 @@ const server = createServer(async (request, response) => {
         });
       }
 
+      // Several projectors in one message (lamp-list.mjs): answered from our own fitment data, no model call.
+      // One catalog search cannot cover a list, and the chat used to say we had none of them.
+      const list = tool === "lamp" ? await listReply(getLatestUserMessage(conversation)).catch(() => null) : null;
+
       // cfg carries the prompt, wording and model settings; tool is passed as well so the
       // catalog search can add the lamp finder's air-filter lookup.
-      const openAIResponse = await createOpenAIResponse(conversation, cfg, wantsStream
+      const openAIResponse = list
+        ? { usedSources: ["the projector list lookup"], payload: { output: [], output_text: list.text }, catalog: { query: "projector list", handles: list.handles }, photoRead: null }
+        : await createOpenAIResponse(conversation, cfg, wantsStream
         ? { onDelta: (text) => sse("delta", { text }), signal: abort.signal, tool }
         : { tool });
       const usedSources = [
         ...openAIResponse.usedSources,
         summarizeTools(openAIResponse.payload.output)
       ].filter(Boolean).join(" and ");
-      const replyText = extractResponseText(openAIResponse.payload);
+      const replyText = list ? list.text : extractResponseText(openAIResponse.payload);
 
       const shownDocuments = wantsDocuments
         ? (await documentsPromise)
