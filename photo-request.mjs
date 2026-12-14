@@ -51,13 +51,19 @@ async function lookupProducts(handles, env = process.env) {
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok || payload.errors?.length) throw new Error(payload?.errors?.[0]?.message || `Storefront lookup failed (${res.status})`);
-  return wanted.map((_, i) => payload.data?.[`p${i}`]).filter(Boolean).map((p) => ({
-    handle: p.handle,
-    title: p.title,
-    url: p.onlineStoreUrl || `https://newenglandsupplyhouse.com/products/${p.handle}`,
-    eligible: PHOTO_VENDORS.has(String(p.vendor || "").trim().toUpperCase()),
-    photos: (p.images?.nodes || []).filter((n) => n.url && !CARD.test(n.altText || "")).map((n) => n.url)
-  }));
+  return wanted.map((_, i) => payload.data?.[`p${i}`]).filter(Boolean).map((p) => {
+    const photos = (p.images?.nodes || []).filter((n) => n.url && !CARD.test(n.altText || "")).map((n) => n.url);
+    return {
+      handle: p.handle,
+      title: p.title,
+      url: p.onlineStoreUrl || `https://newenglandsupplyhouse.com/products/${p.handle}`,
+      // Photos already on the product page are shown for any part; only these vendors' parts can have
+      // photos fetched. Until 2026-12-14 a part that already had photos got no button at all, while
+      // the reply still told the customer to tap it.
+      eligible: photos.length > 0 || PHOTO_VENDORS.has(String(p.vendor || "").trim().toUpperCase()),
+      photos
+    };
+  });
 }
 
 // The button: offered on a turn where the customer asked to see a part, for the eligible products this reply links
@@ -73,6 +79,18 @@ export async function photoOffer(conversation, reply, latestUserMessage, env = p
   const products = (await lookupProducts(handles, env)).filter((p) => p.eligible);
   if (!products.length) return null;
   return { items: products.map((p) => ({ handle: p.handle, title: p.title })) };
+}
+
+// The model is told about the button before anyone knows whether this part gets one. When it gets
+// none, the sentence that mentions it comes out, and a reply that does link a part says why.
+export const NO_PHOTO_LINE = "We don't have a photo of that part on file yet. The part number and specifications are on its product page.";
+export function withoutPhotoButton(reply) {
+  const text = String(reply || "");
+  if (!/show product photos/i.test(text)) return text;
+  const out = text.split("\n").map((line) => (/show product photos/i.test(line)
+    ? line.split(/(?<=[.!?]["\u201d*)]*)[ ]+/).filter((sentence) => !/show product photos/i.test(sentence)).join(" ")
+    : line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return productHandlesIn(out).length ? `${out}\n\n${NO_PHOTO_LINE}` : out || text;
 }
 
 // ---- limits: each new request can mean one page load at the supplier ----
