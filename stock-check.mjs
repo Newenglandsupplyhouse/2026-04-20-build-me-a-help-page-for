@@ -199,7 +199,7 @@ export const REAL_TIME_NOTE = "This is real-time inventory — the same informat
 // The order-first line every page carries, for a customer about to drive over. Only on an
 // item confirmed in stock from the HVAC warehouse: lamps ship from their supplier and never
 // get it (the same vendor rule as the note under Add to cart on product pages).
-export const PICKUP_LINE = "**Local pickup in Foxboro:** order online first and we'll notify you when it's ready. We're a warehouse, not a walk-in store.";
+export const PICKUP_LINE = "**[Local pickup in Foxboro](https://newenglandsupplyhouse.com/policies/shipping-policy):** order online first and we'll notify you when it's ready. We're a warehouse, not a walk-in store.";
 const forPickup = (row) => row.state === "in_stock" && row.supplier === "metropac";
 const pickupFor = (rows) => (rows.some(forPickup) ? `\n\n${PICKUP_LINE}` : "");
 

@@ -1,7 +1,7 @@
 // Offline checks for link-gate.mjs, built from real finder replies whose links were 404s
 // (chat log 2026-10-07 .. 11-25). Run from scripts/: node link-gate-test.mjs
 import assert from "node:assert/strict";
-import { gateProductLinks, storeLinksIn, closestHandle, REMOVED_LINK_NOTE } from "../link-gate.mjs";
+import { gateProductLinks, storeLinksIn, closestHandle, REMOVED_LINK_NOTE, linkNamedProducts, linkStorePages, partNumbersInTitle, ONE_TAP_NOTE } from "../link-gate.mjs";
 import { withoutAttachmentWords, photoSearchText, photoContextNote, photoLogNote, PHOTO_ONLY_TEXT } from "../photo-reader.mjs";
 
 const SITE = "https://newenglandsupplyhouse.com/products/";
@@ -111,5 +111,94 @@ const ok = (name) => { n += 1; console.log(`ok ${n} - ${name}`); };
   assert.match(photoLogNote(shot), /screenshot of a web page/);
   ok("photo search text, model note and log note");
 }
+
+// ---- everything the reply names is one tap away (2026-12-14) ----
+
+// Ignition modules, 2026-12-07 (chat 1040): four parts with prices, "Product page:" and no address.
+{
+  const products = [
+    { handle: "nordyne-626421r-ignition-control-module", title: "Nordyne 626421R Ignition Control Module" },
+    { handle: "york-s1-025-26363-700-ignition-control-module", title: "York S1-025-26363-700 Ignition Control Module" },
+    { handle: "goodman-b1370724-furnace-ignition-module", title: "Goodman B1370724 Furnace Ignition Module" },
+    { handle: "lennox-60m27-ignition-module", title: "Lennox 60M27 Ignition Module" },
+    { handle: "resideo-honeywell-home-s8610u3009-ignition-control-module", title: "Honeywell S8610U3009 Ignition Control Module" }
+  ];
+  const reply = `- If you can open the compartment, read the label (examples: 626421R, S1-025-26363-700, B1370724, S8610U3009).
+
+Examples of matching parts we currently stock
+- Nordyne 626421R Ignition Control Module — $254.09. Product page: Nordyne 626421R Ignition Control Module.
+- York S1-025-26363-700 Ignition Control Module — $389.48. Product page: York S1-025-26363-700 Ignition Control Module.
+- Goodman B1370724 Furnace Ignition Module — $216.73. Product page: Goodman B1370724 Furnace Ignition Module.
+- Honeywell (Resideo) S8610U3009 Ignition Control Module — $151.80. Product page: Resideo Honeywell S8610U3009 Ignition Control Module.`;
+  const r = linkNamedProducts(reply, products);
+  assert.equal(r.added.length, 4, "the Lennox part was never named, so it gets no link");
+  assert.ok(r.reply.includes(`$254.09. Product page: [Nordyne 626421R Ignition Control Module](${SITE}nordyne-626421r-ignition-control-module).`));
+  assert.ok(r.reply.includes(`[Honeywell S8610U3009 Ignition Control Module](${SITE}resideo-honeywell-home-s8610u3009-ignition-control-module).`));
+  assert.ok(r.reply.includes("(examples: 626421R, S1-025-26363-700, B1370724, S8610U3009)"), "the examples of where to look stay plain");
+  assert.equal(linkNamedProducts(r.reply, products).added.length, 0, "a second pass adds nothing");
+  ok("ignition modules named without links each get their own link");
+}
+
+// A longer number is a different part, and a part already linked is left alone.
+{
+  const products = [
+    { handle: "honeywell-vr8304p4504-b-gas-valve", title: "Honeywell VR8304P4504/B Gas Valve, 3/4 in. x 3/4 in." },
+    { handle: "resideo-vr8304p4504-solenoid-gas-valve", title: "Resideo VR8304P4504 Solenoid Gas Valve" }
+  ];
+  const r = linkNamedProducts("We carry the Honeywell VR8304P4504/B Gas Valve for $197.11.", products);
+  assert.deepEqual(r.added, ["honeywell-vr8304p4504-b-gas-valve"]);
+  const linkedAlready = `- **Resideo VR8304P4504** — $329.56\n  Product page: ${SITE}resideo-vr8304p4504-solenoid-gas-valve`;
+  assert.equal(linkNamedProducts(linkedAlready, products).reply, linkedAlready);
+  ok("VR8304P4504/B and VR8304P4504 are never swapped; linked parts are untouched");
+}
+
+// A number that only describes another part ("fits KS2004") or sits in the Options line stays plain.
+{
+  const products = [{ handle: "quiet-one-ks2004-kickspace-heater", title: "Quiet-One KS2004 Kickspace Heater" }, { handle: "quiet-one-ks2006-kickspace-heater", title: "Quiet-One KS2006 Kickspace Heater" }];
+  const reply = "- Quiet-One OLG1-W Overlay Grille — white; fits KS2004. Price: $95.44.\n\nWhich heater do you have?\nOptions: KS2004 | KS2006";
+  assert.equal(linkNamedProducts(reply, products).reply, reply);
+  ok("a heater a grille fits, and the tap-to-answer line, are not linked");
+}
+
+// Bold names, and "3/4 in." inside a name (chat 1114, 2026-12-12).
+{
+  const r = linkNamedProducts("- **White-Rodgers 36H65-401 Gas Valve, 3/4 in. 2-Stage** — $401.81", [{ handle: "white-rodgers-36h65-401-gas-valve-3-4-in-2-stage", title: "White-Rodgers 36H65-401 Gas Valve, 3/4 in. 2-Stage" }]);
+  assert.equal(r.reply, `- **[White-Rodgers 36H65-401 Gas Valve, 3/4 in. 2-Stage](${SITE}white-rodgers-36h65-401-gas-valve-3-4-in-2-stage)** — $401.81`);
+  ok("the whole bold name becomes the link");
+}
+
+// Lamps: the number in the title is the projector's (chat 1123, 2026-12-13: the 5030UB air filter must not be linked).
+{
+  const products = [
+    { handle: "home-cinema-5030ub-filter", title: "Epson Home-Cinema-5030UB Replacement Projector Air Filter" },
+    { handle: "hc-5030ub-lamp", title: "Epson Home Cinema 5030UB Replacement Projector Lamp" },
+    { handle: "hc-5030ub-lamp-original", title: "Epson Home Cinema 5030UB Replacement Projector Lamp With Original Bulb Inside" }
+  ];
+  assert.equal(linkNamedProducts("Which lamp does your Epson Home Cinema 5030UB use now?", products).added.length, 0);
+  assert.deepEqual(linkNamedProducts("We carry the Epson Home Cinema 5030UB Replacement Projector Lamp With Original Bulb Inside for $114.39.", products).added, ["hc-5030ub-lamp-original"]);
+  ok("a projector's own number is not a link; a lamp named in full is");
+}
+
+// Sizes, ratings and refrigerants are not part numbers.
+{
+  assert.deepEqual(partNumbersInTitle("Goodman B1370724 Motor, 1/2 HP 115V 1130RPM 208/230V"), ["B1370724"]);
+  assert.deepEqual(partNumbersInTitle("Air Filter 16x25x4 MERV 11, R-410A"), []);
+  assert.deepEqual(partNumbersInTitle("Robertshaw 1830-705 Pilot for R36447B001"), ["1830-705"]);
+  ok("only the listing's own numbers count");
+}
+
+// Policies and store pages (chats 327-332, 759, 760 sent people to "our contact page" with no link).
+{
+  const HOME = "https://newenglandsupplyhouse.com";
+  assert.equal(linkStorePages("Please use our contact page.").reply, `Please use our [contact page](${HOME}/pages/contact).`);
+  assert.equal(linkStorePages("You may contact our store using the contact page.").reply, `You may contact our store using the [contact page](${HOME}/pages/contact).`);
+  assert.equal(linkStorePages("See our return policy and shipping policy.").reply, `See our [return policy](${HOME}/pages/return-policy) and [shipping policy](${HOME}/policies/shipping-policy).`);
+  const has = `Our return policy: ${HOME}/policies/refund-policy`;
+  assert.equal(linkStorePages(has).reply, has);
+  assert.equal(linkStorePages("Check the manufacturer's return policy.").added.length, 0);
+  assert.ok(ONE_TAP_NOTE.includes(`${HOME}/pages/return-policy`));
+  ok("policies and pages are linked where they are mentioned, once");
+}
+
 
 console.log(`\nall ${n} passed`);

@@ -12,12 +12,12 @@ import {
 } from "./stock-check.mjs";
 import {
   isPhotoAsk, PHOTO_BUTTON_NOTE, photoOffer, photoRequestRejection, startPhotoRequest, photoRequestStatus,
-  workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary
+  workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary, withoutPhotoButton
 } from "./photo-request.mjs";
 import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
-import { gateProductLinks, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
+import { gateProductLinks, linkNamedProducts, linkStorePages, ONE_TAP_NOTE, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
 import { openaiModel } from "./openai-model.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
@@ -2434,6 +2434,8 @@ async function searchProductContext(conversation, options = {}) {
     // What the model was shown, recorded with the chat so a reply that offered nothing
     // can be told apart: search found nothing, or search found it and the reply didn't use it.
     handles: products.map((p) => p.handle).filter(Boolean),
+    // Handle and title of the same listings, so a reply that only names one can be given its link.
+    products: products.filter((p) => p.handle).map((p) => ({ handle: p.handle, title: p.title })),
     text: [lines.join("\n"), filterBlock].filter(Boolean).join("\n\n")
   };
 }
@@ -2628,7 +2630,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
       reasoning: { effort: reasoningEffort },
       // Agent behavior is managed in /admin (persisted in finder-config.json); the default is
       // the Chatbase "Base Instructions" export adapted for these native tools.
-      instructions: withTapToAnswer(config.instructions)
+      instructions: isHelp ? withTapToAnswer(config.instructions) : `${withTapToAnswer(config.instructions)}\n\n${ONE_TAP_NOTE}`
     })
   });
 
@@ -2650,7 +2652,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     payload,
     usedSources: shopifyContext?.text ? [isHelp ? "faq" : "shopify"] : [],
     // null = the catalog search didn't run (no store credentials, or nothing to search on)
-    catalog: shopifyContext ? { query: shopifyContext.searchQuery || "", handles: shopifyContext.handles || [] } : null,
+    catalog: shopifyContext ? { query: shopifyContext.searchQuery || "", handles: shopifyContext.handles || [], products: shopifyContext.products || [] } : null,
     photoRead
   };
 }
@@ -3407,6 +3409,19 @@ const server = createServer(async (request, response) => {
         search: (term) => storefrontSearchHandles(term)
       }).catch(() => null);
       if (linkGate) finalReply = linkGate.reply;
+      // Anything the reply names is one tap away: a listing named without its link gets it, and so
+      // does a policy or store page. The Help Finder links its own entries (gateFaqLinks, below).
+      let named = { added: [] };
+      let pages = { added: [] };
+      try {
+        if (tool !== "help") named = linkNamedProducts(finalReply, openAIResponse.catalog?.products || []);
+        pages = linkStorePages(named.reply || finalReply);
+        finalReply = pages.reply;
+      } catch (error) {
+        console.error("link-added failed:", error.message); // the reply goes out as the model wrote it
+      }
+      const addedLinks = [...named.added, ...pages.added];
+      const addedNote = addedLinks.length ? ` [link-added ${addedLinks.join(", ")}]` : "";
       // Help Finder: a link to an FAQ entry that does not exist is cut back to its page.
       const faqGate = tool === "help" ? gateFaqLinks(finalReply) : null;
       if (faqGate) finalReply = faqGate.reply;
@@ -3422,6 +3437,8 @@ const server = createServer(async (request, response) => {
       // "Show product photos" button: only when the customer asked to see a part (photo-request.mjs).
       const photos = tool === "lamp" || tool === "help" ? null : await photoOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
+      // No button this time: the reply must not send the customer to one.
+      if (!photos) finalReply = withoutPhotoButton(finalReply);
 
       const result = {
         reply: finalReply,
@@ -3442,7 +3459,7 @@ const server = createServer(async (request, response) => {
       }
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
-        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${faqNote}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${addedNote}${faqNote}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
