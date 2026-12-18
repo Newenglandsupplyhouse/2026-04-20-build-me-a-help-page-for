@@ -41,12 +41,13 @@ function absolute(href) {
   return "";
 }
 // HTML of one answer -> plain text the model can read, links kept as "text (url)".
-export function htmlToText(html) {
+// md = true keeps links as [text](url), for an answer shown to the customer (guides.mjs).
+export function htmlToText(html, md = false) {
   return decode(String(html || "").replace(/\r/g, "")
     .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href, text) => {
       const url = absolute(href);
       const label = text.replace(/<[^>]+>/g, "").trim();
-      return url ? `${label} (${url})` : label;
+      return url ? (md ? `[${label}](${url})` : `${label} (${url})`) : label;
     })
     .replace(/<li\b[^>]*>/gi, "\n- ")
     .replace(/<\/(p|div|ol|ul|h[1-6])>/gi, "\n")
@@ -87,6 +88,7 @@ export function parseFaqPage(html, page) {
         section: section ? section.text : "",
         q: decode(q[1].replace(/<[^>]+>/g, "")).trim(),
         a: htmlToText(inner.slice(q.index + q[0].length)),
+        md: htmlToText(inner.slice(q.index + q[0].length), true),
         url: `${STORE}/pages/${page.handle}#${m[1]}`,
       });
     }
@@ -204,7 +206,7 @@ export function search(query, limit = TOP_ENTRIES) {
     if (!matched) continue;
     // Entries that cover more of the customer's words rank ahead of ones that repeat one word.
     score *= 0.5 + 0.5 * (matched / qt.length) + 0.15 * (inQuestion / qt.length);
-    scored.push({ entry: d.entry, score, matched });
+    scored.push({ entry: d.entry, score, matched, inQuestion });
   }
   scored.sort((x, y) => y.score - x.score);
   if (!scored.length) return [];

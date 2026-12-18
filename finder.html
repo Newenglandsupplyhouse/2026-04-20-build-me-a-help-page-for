@@ -156,6 +156,46 @@
     }
     .stock-offer .stock-pick__go:hover { background: #3f6af0; border-color: #3f6af0; }
     .stock-offer .stock-pick__go:disabled { background: var(--accent-soft); color: var(--muted); border-color: #34467f; opacity: 1; }
+    /* "Guides that match your question" — our published troubleshooting entries, opened in the chat */
+    .guides-card {
+      margin: -6px 0 16px; max-width: 100%;
+      background: var(--panel); border: 1px solid var(--border); border-left: 3px solid #f5b301; border-radius: 12px;
+      padding: 12px 14px 8px;
+    }
+    .guides-card__head { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+    .guides-card__head small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 2px; }
+    .guides-card__list { display: flex; flex-direction: column; margin-top: 8px; }
+    .guide { border-top: 1px solid var(--border); }
+    .guide__q {
+      display: flex; align-items: flex-start; gap: 9px; width: 100%; text-align: left;
+      background: none; border: 0; color: var(--text); cursor: pointer;
+      padding: 11px 0; font-size: 14px; line-height: 1.4; min-height: 44px;
+    }
+    .guide__q:hover { color: #fff; }
+    .guide__q::before { content: "▸"; flex: 0 0 auto; color: #f5b301; transition: transform .15s; }
+    .guide.is-open .guide__q::before { transform: rotate(90deg); }
+    .guide.is-open .guide__q { font-weight: 600; }
+    .guide__a { display: none; padding: 0 0 12px 20px; font-size: 14px; line-height: 1.6; }
+    .guide.is-open .guide__a { display: block; }
+    .guide__a p { margin: 0 0 8px; }
+    .guide__a ul, .guide__a ol { margin: 0 0 8px; padding-left: 20px; }
+    .guide__a a { color: #8fb0ff; text-decoration: none; border-bottom: 1px solid #8fb0ff55; }
+    .guide__a a:hover { border-bottom-color: #8fb0ff; }
+    .guide__a a.pn { cursor: pointer; border-bottom-style: dashed; }
+    .guide__more { font-size: 13px; }
+    .guide__verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+    .guide__verdict button, .feedback button {
+      background: var(--accent-soft); color: var(--text); border: 1px solid #34467f; border-radius: 999px;
+      padding: 7px 13px; font-size: 13px; cursor: pointer; min-height: 34px;
+      transition: background .15s, border-color .15s;
+    }
+    .guide__verdict button:hover, .feedback button:hover { background: #22305a; border-color: var(--accent); }
+    /* "Was this helpful?" — one answer per chat */
+    .feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 16px; font-size: 13px; color: var(--muted); }
+    .feedback input {
+      flex: 1 1 220px; min-width: 0; background: var(--panel); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; font-size: 14px;
+    }
     .photo-offer { display: flex; flex-wrap: wrap; gap: 8px; }
 
     /* Part numbers in a reply: one tap searches that number. */
@@ -631,6 +671,150 @@
         }
       }
 
+      // ---- "Guides that match your question" ---------------------------
+      // The server sends these under a reply when the customer described a problem and our
+      // published troubleshooting entries match. A guide opens here in the chat. The chat box
+      // stays live the whole time, so the customer can ignore the card and keep typing.
+      /** guides the customer opened this chat: { key, q, helped }. Sent with every message so
+          the assistant does not repeat them, and so the same guide is not offered twice. */
+      const openedGuides = [];
+      function guideTap(key, action) {
+        fetch("/api/guide-tap?tool=" + encodeURIComponent(finderTool), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, action, sessionId, tool: finderTool })
+        }).catch(() => {});
+      }
+      function offerGuides(bubble, offer) {
+        const items = (offer && Array.isArray(offer.items) ? offer.items : []).filter((g) => g && g.key && g.q && g.a);
+        if (!items.length || !bubble) return;
+        const col = bubble.closest(".col");
+        if (!col) return;
+        const card = document.createElement("div");
+        card.className = "guides-card";
+        card.innerHTML = `<div class="guides-card__head">${items.length === 1 ? "A guide that matches your question" : "Guides that match your question"}`
+          + `<small>Tap ${items.length === 1 ? "it" : "one"} to read it here, or just keep typing below.</small></div>`;
+        const list = document.createElement("div");
+        list.className = "guides-card__list";
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.className = "guide";
+          const q = document.createElement("button");
+          q.type = "button";
+          q.className = "guide__q";
+          q.setAttribute("aria-expanded", "false");
+          q.textContent = item.q;
+          const a = document.createElement("div");
+          a.className = "guide__a";
+          let state = null;
+          q.addEventListener("click", () => {
+            const open = row.classList.toggle("is-open");
+            q.setAttribute("aria-expanded", open ? "true" : "false");
+            if (!open) return;
+            if (!state) {
+              state = { key: item.key, q: item.q };
+              openedGuides.push(state);
+              guideTap(item.key, "open");
+              a.innerHTML = renderMarkdown(item.a)
+                + `<p class="guide__more"><a href="${tagStoreLink(escapeHtml(item.url))}" target="_blank" rel="noopener">Open the full guide in a new tab</a></p>`;
+              const verdict = document.createElement("div");
+              verdict.className = "guide__verdict";
+              verdict.innerHTML = "<span>Did that answer it?</span>";
+              const yes = document.createElement("button");
+              yes.type = "button"; yes.textContent = "That answered it";
+              const no = document.createElement("button");
+              no.type = "button"; no.textContent = "Didn't help";
+              const settle = (helped) => {
+                state.helped = helped;
+                guideTap(item.key, helped ? "helped" : "missed");
+                verdict.innerHTML = helped ? "<span>Glad that helped.</span>" : "<span>Thanks for telling us.</span>";
+                // Said by the page, not the model: the next thing the customer types goes to the
+                // assistant with this guide marked as read, so it carries on from here.
+                const lamp = finderTool === "lamp";
+                const line = helped
+                  ? (lamp ? "Glad that guide helped. If you need a lamp, tell me the projector's brand and model and I'll find it."
+                          : "Glad that guide helped. If you need the part, tell me the brand and the part you need, or the part number on the old one, and I'll find it.")
+                  : (lamp ? "Sorry that guide didn't solve it. Tell me the projector's brand and model, and what it's doing now, and I'll take it from there."
+                          : "Sorry that guide didn't solve it. Tell me the brand and which part you think it needs, or the part number printed on the old part, and I'll find it.");
+                addMessage("assistant", `<p>${escapeHtml(line)}</p>`);
+                conversation.push({ role: "assistant", content: line });
+                showFeedback();
+                inputEl.focus();
+              };
+              yes.addEventListener("click", () => settle(true));
+              no.addEventListener("click", () => settle(false));
+              verdict.appendChild(yes);
+              verdict.appendChild(no);
+              a.appendChild(verdict);
+            }
+          });
+          row.appendChild(q);
+          row.appendChild(a);
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+        col.appendChild(card);
+        scrollToBottom();
+      }
+
+      // ---- "Was this helpful?" ------------------------------------------
+      // One row under the latest reply. One answer per chat; a thumbs-down may add a few words.
+      let feedbackEl = null;
+      let feedbackWrap = null;
+      let feedbackGiven = false;
+      function sendFeedback(rating, comment) {
+        const turns = conversation.filter((m) => m.role === "user").length;
+        fetch("/api/feedback?tool=" + encodeURIComponent(finderTool), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating, comment: comment || "", turns, sessionId, tool: finderTool })
+        }).catch(() => {});
+      }
+      function showFeedback() {
+        if (feedbackGiven) return;
+        if (!feedbackEl) {
+          feedbackWrap = document.createElement("div");
+          feedbackWrap.className = "col";   // same column as the messages
+          feedbackEl = document.createElement("div");
+          feedbackEl.className = "feedback";
+          feedbackWrap.appendChild(feedbackEl);
+          feedbackEl.innerHTML = "<span>Was this helpful?</span>";
+          const mk = (label, rating) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = label;
+            b.setAttribute("aria-label", rating === "up" ? "Yes, this was helpful" : "No, this was not helpful");
+            b.addEventListener("click", () => rate(rating));
+            return b;
+          };
+          feedbackEl.appendChild(mk("👍 Yes", "up"));
+          feedbackEl.appendChild(mk("👎 No", "down"));
+        }
+        chatEl.appendChild(feedbackWrap);   // appending again moves it under the newest reply
+        scrollToBottom();
+      }
+      function rate(rating) {
+        feedbackGiven = true;
+        sendFeedback(rating, "");
+        if (rating === "up") {
+          feedbackEl.innerHTML = "<span>Thanks for the feedback.</span>";
+          return;
+        }
+        feedbackEl.innerHTML = "<span>Thanks. What were you looking for? (optional)</span>";
+        const box = document.createElement("input");
+        box.type = "text"; box.maxLength = 300; box.setAttribute("aria-label", "What were you looking for?");
+        const go = document.createElement("button");
+        go.type = "button"; go.textContent = "Send";
+        const done = () => {
+          const words = box.value.trim();
+          if (words) sendFeedback("down", words);
+          feedbackEl.innerHTML = "<span>Thanks for the feedback.</span>";
+        };
+        go.addEventListener("click", done);
+        box.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
+        feedbackEl.appendChild(box);
+        feedbackEl.appendChild(go);
+        scrollToBottom();
+      }
+
       function scrollToBottom() {
         requestAnimationFrame(() => { chatEl.scrollTop = chatEl.scrollHeight; });
       }
@@ -735,6 +919,8 @@
 
         if (welcomeEl) { welcomeEl.remove(); }
         chatEl.querySelectorAll(".answer-options").forEach((el) => el.remove());
+        // the "Was this helpful?" row comes back under the next reply (unless already answered)
+        if (feedbackWrap && !feedbackGiven) feedbackWrap.remove();
         inputEl.value = "";
         pendingImages = [];
         renderTray();
@@ -761,7 +947,7 @@
               "Content-Type": "application/json",
               "Accept": canStream ? "text/event-stream" : "application/json"
             },
-            body: JSON.stringify({ conversation, sessionId, stream: canStream, tool: finderTool })
+            body: JSON.stringify({ conversation, sessionId, stream: canStream, tool: finderTool, openedGuides })
           });
 
           const streaming = res.ok
@@ -788,8 +974,10 @@
             const replyBubble = addMessage("assistant", renderReply(reply));
             conversation.push({ role: "assistant", content: reply });
             offerOptions(replyBubble, splitOptions(reply).options);
+            offerGuides(replyBubble, data.guides);
             offerStockCheck(replyBubble, data.stockCheck);
             offerPhotos(replyBubble, data.photoOffer);
+            showFeedback();
             return;
           }
 
@@ -798,6 +986,7 @@
           let finalReply = "";
           let stockOffer = null;
           let photoOffer = null;
+          let guidesOffer = null;
           let streamError = "";
           let repaint = null;
 
@@ -824,6 +1013,7 @@
                 finalReply = data.reply || "";
                 stockOffer = data.stockCheck || null;
                 photoOffer = data.photoOffer || null;
+                guidesOffer = data.guides || null;
               } else if (name === "error" && data) {
                 streamError = data.error || "stream error";
               }
@@ -848,8 +1038,10 @@
             scrollToBottom();
             conversation.push({ role: "assistant", content: answer });
             if (finalReply) offerOptions(bubble, splitOptions(answer).options);
+            if (finalReply) offerGuides(bubble, guidesOffer);
             if (finalReply) offerStockCheck(bubble, stockOffer);
             if (finalReply) offerPhotos(bubble, photoOffer);
+            if (finalReply) showFeedback();
             return;
           }
 

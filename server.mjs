@@ -19,6 +19,7 @@ import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
 import { gateProductLinks, linkNamedProducts, linkStorePages, ONE_TAP_NOTE, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
+import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 
@@ -2591,6 +2592,12 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   if (options.tool !== "lamp" && !isHelp && !photoRead && isPhotoAsk(getLatestUserMessage(conversation))) {
     input.unshift({ role: "system", content: [{ type: "input_text", text: PHOTO_BUTTON_NOTE }] });
   }
+  // "Guides that match your question" (guides.mjs): the card carries the troubleshooting, so the
+  // model is told to keep to the parts; and it is told which guides the customer already opened.
+  const guideCardNote = guidesNote(options.guides);
+  if (guideCardNote) input.unshift({ role: "system", content: [{ type: "input_text", text: guideCardNote }] });
+  const guideReadNote = openedNote(options.openedGuides);
+  if (guideReadNote) input.unshift({ role: "system", content: [{ type: "input_text", text: guideReadNote }] });
   const photoNote = photoContextNote(photoRead);
   if (photoNote) {
     input.unshift({ role: "system", content: [{ type: "input_text", text: photoNote }] });
@@ -2655,6 +2662,16 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     catalog: shopifyContext ? { query: shopifyContext.searchQuery || "", handles: shopifyContext.handles || [], products: shopifyContext.products || [] } : null,
     photoRead
   };
+}
+
+// Guide taps and feedback write a CRM row each, so one address gets a fair number an hour and no more.
+const tapCounts = new Map();   // ip -> { n, since }
+function tapRejected(ip) {
+  const now = Date.now();
+  const cur = tapCounts.get(ip);
+  if (!cur || now - cur.since > 3600000) { tapCounts.set(ip, { n: 1, since: now }); if (tapCounts.size > 5000) tapCounts.clear(); return false; }
+  cur.n += 1;
+  return cur.n > 60;
 }
 
 // Fire-and-forget: record a completed Parts Finder Q&A turn in the NESH CRM (chat_logs).
@@ -3357,13 +3374,21 @@ const server = createServer(async (request, response) => {
       // One catalog search cannot cover a list, and the chat used to say we had none of them.
       const list = tool === "lamp" ? await listReply(getLatestUserMessage(conversation)).catch(() => null) : null;
 
+      // "Guides that match your question" (guides.mjs): a problem question in a parts finder gets
+      // a card of our published troubleshooting entries. null = not a problem question.
+      const openedGuides = (Array.isArray(parsed.openedGuides) ? parsed.openedGuides : []).slice(0, 20)
+        .map((g) => ({ key: String(g?.key || "").slice(0, 200), q: String(g?.q || "").slice(0, 200), helped: typeof g?.helped === "boolean" ? g.helped : undefined }))
+        .filter((g) => g.key && g.q);
+      const guides = list || (tool !== "hvac" && tool !== "lamp") ? null
+        : await guideOffer(tool, conversation, openedGuides.map((g) => g.key)).catch(() => null);
+
       // cfg carries the prompt, wording and model settings; tool is passed as well so the
       // catalog search can add the lamp finder's air-filter lookup.
       const openAIResponse = list
         ? { usedSources: ["the projector list lookup"], payload: { output: [], output_text: list.text }, catalog: { query: "projector list", handles: list.handles }, photoRead: null }
         : await createOpenAIResponse(conversation, cfg, wantsStream
-        ? { onDelta: (text) => sse("delta", { text }), signal: abort.signal, tool }
-        : { tool });
+        ? { onDelta: (text) => sse("delta", { text }), signal: abort.signal, tool, guides, openedGuides }
+        : { tool, guides, openedGuides });
       const usedSources = [
         ...openAIResponse.usedSources,
         summarizeTools(openAIResponse.payload.output)
@@ -3445,8 +3470,11 @@ const server = createServer(async (request, response) => {
         usedTools: usedSources ? `Used ${usedSources.replace(/^Used /, "")}` : "",
         documents: shownDocuments,
         ...(stockCheck ? { stockCheck } : {}),
-        ...(photos ? { photoOffer: photos } : {})
+        ...(photos ? { photoOffer: photos } : {}),
+        ...(guides?.items?.length ? { guides: { items: guides.items } } : {})
       };
+      // Logged so the CRM can see which guides were offered, and which problem questions had none.
+      const guidesLog = !guides ? "" : guides.items.length ? ` [guides ${guides.items.map((g) => g.key.split("#")[1]).join(", ")}]` : " [guides none]";
 
       if (wantsStream) {
         // The document block is code-owned and appended after the prose, so it was
@@ -3459,7 +3487,7 @@ const server = createServer(async (request, response) => {
       }
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
-        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${addedNote}${faqNote}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
@@ -3474,6 +3502,49 @@ const server = createServer(async (request, response) => {
       } else {
         sendJson(response, 500, { error: error.message }, origin);
       }
+      return;
+    }
+  }
+
+  // A tap on the guides card (guides.mjs). Body: { key, action, sessionId, tool } where action is
+  // "open", "helped" or "missed". Nothing is answered here: the page already holds the guide's
+  // text. The tap is logged so we can see which guides get read and which ones do not help.
+  if (request.method === "POST" && requestUrl.pathname === "/api/guide-tap") {
+    try {
+      const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
+      const parsed = await readJsonBody(request, 4 * 1024);
+      const action = ["open", "helped", "missed"].includes(parsed.action) ? parsed.action : "";
+      const guide = action && !tapRejected(ip) ? await findGuide(parsed.key) : null;
+      sendJson(response, 200, { ok: Boolean(guide) }, origin);
+      if (guide && !String(parsed.sessionId || "").startsWith("TEST-")) {
+        const label = action === "open" ? "Guide opened" : action === "helped" ? "Guide answered it" : "Guide did not help";
+        logChatToCrm([{ role: "user", content: `[${label}] ${guide.q}` }], guide.url, `guide-${action} ${guide.key.split("#")[1]}`, [], parsed.sessionId, resolveTool(parsed.tool), null);
+      }
+      return;
+    } catch (error) {
+      sendJson(response, 400, { ok: false }, origin);
+      return;
+    }
+  }
+
+  // "Was this helpful?" under the chat (2026-12-18). Body: { rating: "up" | "down", comment,
+  // turns, sessionId, tool }. Logged to the CRM with the rest of the conversation.
+  if (request.method === "POST" && requestUrl.pathname === "/api/feedback") {
+    try {
+      const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
+      const parsed = await readJsonBody(request, 4 * 1024);
+      const rating = parsed.rating === "up" || parsed.rating === "down" ? parsed.rating : "";
+      const ok = Boolean(rating) && !tapRejected(ip);
+      sendJson(response, 200, { ok }, origin);
+      if (ok && !String(parsed.sessionId || "").startsWith("TEST-")) {
+        const comment = String(parsed.comment || "").replace(/\s+/g, " ").trim().slice(0, 500);
+        const turns = Math.max(0, Math.min(999, Number(parsed.turns) || 0));
+        const said = `[Feedback] ${rating === "up" ? "👍 Helpful" : "👎 Not helpful"}${comment ? `: ${comment}` : ""}`;
+        logChatToCrm([{ role: "user", content: said }], "Feedback recorded.", `feedback ${rating}${comment ? " comment" : ""} turns=${turns}`, [], parsed.sessionId, resolveTool(parsed.tool), null);
+      }
+      return;
+    } catch (error) {
+      sendJson(response, 400, { ok: false }, origin);
       return;
     }
   }
