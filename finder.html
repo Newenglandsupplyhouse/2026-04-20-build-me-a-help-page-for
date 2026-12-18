@@ -157,6 +157,13 @@
     .stock-offer .stock-pick__go:hover { background: #3f6af0; border-color: #3f6af0; }
     .stock-offer .stock-pick__go:disabled { background: var(--accent-soft); color: var(--muted); border-color: #34467f; opacity: 1; }
     /* "Guides that match your question" — our published troubleshooting entries, opened in the chat */
+    .answer-offer form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .answer-offer input { flex: 1 1 180px; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: 16px; }
+    .answer-offer button { padding: 9px 14px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .answer-offer button:disabled { opacity: .6; cursor: default; }
+    .answer-offer__note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .guide__notice { margin: 10px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px; }
+    .answer-offer__note:empty { display: none; }
     .guides-card {
       margin: -6px 0 16px; max-width: 100%;
       background: var(--panel); border: 1px solid var(--border); border-left: 3px solid #f5b301; border-radius: 12px;
@@ -295,7 +302,7 @@
         </button>
       </div>
       <div class="footnote">
-        AI can make mistakes — verify critical part numbers. Built by
+        AI can make mistakes — verify critical part numbers. Do your own due diligence and get the help of a licensed professional before acting on any recommendation. Built by
         <a href="https://arcturus-consulting.com/" target="_blank" rel="noopener">Arcturus Consulting</a>.
       </div>
     </div>
@@ -678,6 +685,51 @@
       /** guides the customer opened this chat: { key, q, helped }. Sent with every message so
           the assistant does not repeat them, and so the same guide is not offered twice. */
       const openedGuides = [];
+      // A problem question none of our guides cover: offer to research it and email the answer.
+      // Once per chat. The chat box stays live the whole time.
+      let answerEmailOffered = false;
+      function offerAnswerEmail(bubble) {
+        const col = bubble && bubble.closest(".col");
+        if (!col || answerEmailOffered) return;
+        answerEmailOffered = true;
+        const asked = [...conversation].reverse().find((m) => m.role === "user");
+        const question = asked ? String(asked.content || "") : "";
+        const card = document.createElement("div");
+        card.className = "guides-card answer-offer";
+        card.innerHTML = `<div class="guides-card__head">We don't have a guide for this one yet`
+          + `<small>Leave your email and we'll start looking into it now. If we can confirm an answer we'll send it to you, usually within the hour. We can't answer every question, and we'll tell you if we come up empty. One email, nothing else.</small></div>`;
+        const form = document.createElement("form");
+        const input = document.createElement("input");
+        input.type = "email"; input.required = true; input.placeholder = "you@example.com";
+        input.autocomplete = "email"; input.setAttribute("aria-label", "Your email address");
+        const btn = document.createElement("button");
+        btn.type = "submit"; btn.textContent = "Email me the answer";
+        const note = document.createElement("p");
+        note.className = "answer-offer__note";
+        form.append(input, btn);
+        card.append(form, note);
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          btn.disabled = true; note.textContent = "";
+          let ok = false;
+          try {
+            const res = await fetch("/api/guide-notify?tool=" + encodeURIComponent(finderTool), {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: input.value.trim(), question, sessionId, tool: finderTool })
+            });
+            ok = Boolean((await res.json()).ok);
+          } catch (err) { ok = false; }
+          if (ok) {
+            form.remove();
+            note.textContent = "Got it. We're looking into it now and will email you either way. You can keep chatting below.";
+          } else {
+            btn.disabled = false;
+            note.textContent = "That didn't go through. Check the address and try again.";
+          }
+        });
+        col.appendChild(card);
+        scrollToBottom();
+      }
       function guideTap(key, action) {
         fetch("/api/guide-tap?tool=" + encodeURIComponent(finderTool), {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -715,6 +767,7 @@
               openedGuides.push(state);
               guideTap(item.key, "open");
               a.innerHTML = renderMarkdown(item.a)
+                + `<p class="guide__notice">This guide was researched and written with the help of AI, and AI can make mistakes. Do not act on any recommendation without doing your own due diligence and getting the help of a licensed professional.</p>`
                 + `<p class="guide__more"><a href="${tagStoreLink(escapeHtml(item.url))}" target="_blank" rel="noopener">Open the full guide in a new tab</a></p>`;
               const verdict = document.createElement("div");
               verdict.className = "guide__verdict";
@@ -975,6 +1028,7 @@
             conversation.push({ role: "assistant", content: reply });
             offerOptions(replyBubble, splitOptions(reply).options);
             offerGuides(replyBubble, data.guides);
+            if (data.guideGap) offerAnswerEmail(replyBubble);
             offerStockCheck(replyBubble, data.stockCheck);
             offerPhotos(replyBubble, data.photoOffer);
             showFeedback();
@@ -987,6 +1041,7 @@
           let stockOffer = null;
           let photoOffer = null;
           let guidesOffer = null;
+          let gapOffer = false;
           let streamError = "";
           let repaint = null;
 
@@ -1014,6 +1069,7 @@
                 stockOffer = data.stockCheck || null;
                 photoOffer = data.photoOffer || null;
                 guidesOffer = data.guides || null;
+                gapOffer = Boolean(data.guideGap);
               } else if (name === "error" && data) {
                 streamError = data.error || "stream error";
               }
@@ -1039,6 +1095,7 @@
             conversation.push({ role: "assistant", content: answer });
             if (finalReply) offerOptions(bubble, splitOptions(answer).options);
             if (finalReply) offerGuides(bubble, guidesOffer);
+            if (finalReply && gapOffer) offerAnswerEmail(bubble);
             if (finalReply) offerStockCheck(bubble, stockOffer);
             if (finalReply) offerPhotos(bubble, photoOffer);
             if (finalReply) showFeedback();
