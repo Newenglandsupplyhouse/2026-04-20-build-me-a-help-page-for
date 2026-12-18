@@ -2666,6 +2666,10 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
 
 // Guide taps and feedback write a CRM row each, so one address gets a fair number an hour and no more.
 const tapCounts = new Map();   // ip -> { n, since }
+// The "email me the answer" offer is on only when GUIDE_EMAIL_OFFER=on (Jason approves the
+// email wording first).
+const emailOfferOn = () => String(process.env.GUIDE_EMAIL_OFFER || "").toLowerCase() === "on";
+const GUIDE_EMAIL_RE = /^[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,180}\.[a-zA-Z]{2,}$/;
 function tapRejected(ip) {
   const now = Date.now();
   const cur = tapCounts.get(ip);
@@ -3471,7 +3475,9 @@ const server = createServer(async (request, response) => {
         documents: shownDocuments,
         ...(stockCheck ? { stockCheck } : {}),
         ...(photos ? { photoOffer: photos } : {}),
-        ...(guides?.items?.length ? { guides: { items: guides.items } } : {})
+        ...(guides?.items?.length ? { guides: { items: guides.items } } : {}),
+        // A problem question with no guide: the page offers to email an answer (see /api/guide-notify).
+        ...(guides && !guides.items.length && emailOfferOn() && !String(parsed.sessionId || "").startsWith("TEST-") ? { guideGap: true } : {})
       };
       // Logged so the CRM can see which guides were offered, and which problem questions had none.
       const guidesLog = !guides ? "" : guides.items.length ? ` [guides ${guides.items.map((g) => g.key.split("#")[1]).join(", ")}]` : " [guides none]";
@@ -3523,6 +3529,36 @@ const server = createServer(async (request, response) => {
       return;
     } catch (error) {
       sendJson(response, 400, { ok: false }, origin);
+      return;
+    }
+  }
+
+  // "Email me the answer" (2026-12-18): shown when a problem question matched no guide. Body:
+  // { email, question, sessionId, tool }. The address goes straight to the CRM, which starts the
+  // research and sends the one email; it is not logged here.
+  if (request.method === "POST" && requestUrl.pathname === "/api/guide-notify") {
+    try {
+      const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
+      const parsed = await readJsonBody(request, 4 * 1024);
+      const email = String(parsed.email || "").trim().toLowerCase();
+      const question = String(parsed.question || "").replace(/\s+/g, " ").trim().slice(0, 400);
+      const secret = process.env.CRM_CHATLOG_SECRET;
+      const tool = resolveTool(parsed.tool);
+      if (!emailOfferOn() || !secret || !GUIDE_EMAIL_RE.test(email) || question.length < 8 || !parsed.sessionId
+        || String(parsed.sessionId).startsWith("TEST-") || (tool !== "hvac" && tool !== "lamp") || tapRejected(ip)) {
+        sendJson(response, 200, { ok: false }, origin);
+        return;
+      }
+      const hook = (process.env.CRM_CHATLOG_URL || "https://nesh-crm.onrender.com/api/hooks/finder-chat").replace("/finder-chat", "/guide-answer-request");
+      const res = await fetch(`${hook}?secret=${encodeURIComponent(secret)}`, {
+        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ email, question, sessionId: String(parsed.sessionId).slice(0, 120), tool })
+      });
+      const out = res.ok ? await res.json().catch(() => ({})) : {};
+      sendJson(response, 200, { ok: Boolean(out.ok) }, origin);
+      return;
+    } catch (error) {
+      sendJson(response, 200, { ok: false }, origin);
       return;
     }
   }
