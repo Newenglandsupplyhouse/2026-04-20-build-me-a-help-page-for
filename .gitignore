@@ -8,3 +8,5 @@ __pycache__/
 
 # scripts/search-test.mjs writes a throwaway copy of the server
 .search-test-*.mjs
+
+node_modules/
