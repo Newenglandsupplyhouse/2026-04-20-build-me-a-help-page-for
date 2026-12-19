@@ -14,6 +14,7 @@ import {
   isPhotoAsk, PHOTO_BUTTON_NOTE, photoOffer, photoRequestRejection, startPhotoRequest, photoRequestStatus,
   workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary, withoutPhotoButton
 } from "./photo-request.mjs";
+import { buyOffer, buyTapTitle, buyButtonOn, buyTools } from "./buy-button.mjs";
 import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
@@ -3461,8 +3462,12 @@ const server = createServer(async (request, response) => {
 
       // "Check real-time stock" button: offered for the in-stock products this reply links.
       // Nothing is checked until the customer taps it (POST /api/stock-check).
+      // "Add to cart" beside each in-stock part the reply links (buy-button.mjs), looked up
+      // alongside the stock button so it adds no wait.
+      const buyLookup = buyOffer(conversation, finalReply, tool).catch(() => null);
       const stockCheck = tool === "help" ? null : await stockCheckOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
+      const buy = await buyLookup;
       // "Show product photos" button: only when the customer asked to see a part (photo-request.mjs).
       const photos = tool === "lamp" || tool === "help" ? null : await photoOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
@@ -3474,6 +3479,7 @@ const server = createServer(async (request, response) => {
         usedTools: usedSources ? `Used ${usedSources.replace(/^Used /, "")}` : "",
         documents: shownDocuments,
         ...(stockCheck ? { stockCheck } : {}),
+        ...(buy ? { buy } : {}),
         ...(photos ? { photoOffer: photos } : {}),
         ...(guides?.items?.length ? { guides: { items: guides.items } } : {}),
         // A problem question with no guide: the page offers to email an answer (see /api/guide-notify).
@@ -3525,6 +3531,27 @@ const server = createServer(async (request, response) => {
       if (guide && !String(parsed.sessionId || "").startsWith("TEST-")) {
         const label = action === "open" ? "Guide opened" : action === "helped" ? "Guide answered it" : "Guide did not help";
         logChatToCrm([{ role: "user", content: `[${label}] ${guide.q}` }], guide.url, `guide-${action} ${guide.key.split("#")[1]}`, [], parsed.sessionId, resolveTool(parsed.tool), null);
+      }
+      return;
+    } catch (error) {
+      sendJson(response, 400, { ok: false }, origin);
+      return;
+    }
+  }
+
+  // A tap on "Add to cart" (buy-button.mjs). Body: { handle, sessionId, tool }. The page has
+  // already opened the store's cart; this only logs the tap as a CRM row "[Add to cart] <title>",
+  // with the title looked up again so the page cannot write one.
+  if (request.method === "POST" && requestUrl.pathname === "/api/buy-tap") {
+    try {
+      const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
+      const parsed = await readJsonBody(request, 4 * 1024);
+      const tool = resolveTool(parsed.tool);
+      const title = buyButtonOn() && buyTools.has(tool) && !tapRejected(ip) ? await buyTapTitle(parsed.handle).catch(() => null) : null;
+      sendJson(response, 200, { ok: Boolean(title) }, origin);
+      if (title && !String(parsed.sessionId || "").startsWith("TEST-")) {
+        const handle = String(parsed.handle).toLowerCase();
+        logChatToCrm([{ role: "user", content: `[Add to cart] ${title}` }], `https://newenglandsupplyhouse.com/products/${handle}`, `add-to-cart ${handle}`, [], parsed.sessionId, tool, null);
       }
       return;
     } catch (error) {
