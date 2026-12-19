@@ -119,6 +119,15 @@
     }
     .stream-note { color: var(--muted); font-size: 13px; }
 
+    /* "Add to cart" right after a part's link (buy-button.mjs) */
+    .bubble a.buy {
+      display: inline-block; margin-left: 8px; padding: 3px 11px; border: 0; border-radius: 999px;
+      background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; line-height: 1.45;
+      white-space: nowrap; vertical-align: 1px;
+    }
+    .bubble a.buy:hover { background: #3d68f0; }
+    .bubble a.buy:active { transform: translateY(1px); }
+
     /* "Check real-time stock" — offered under replies that link an in-stock product */
     .stock-offer { margin: -6px 0 16px; }
     .stock-offer button {
@@ -405,6 +414,41 @@
             ? `${pre}<a href="#" class="pn" data-q="${tok}" title="Search ${tok}">${tok}</a>`
             : m);
         }).join("");
+      }
+
+      // ---- "Add to cart" ----------------------------------------------------
+      // The server sends a cart link for each in-stock part this reply links that has one
+      // option (buy-button.mjs). The button goes right after the first link to that part,
+      // opens the store's cart in a new tab with the part already in it, and the tap is logged.
+      const CART_ADD = /^https:\/\/newenglandsupplyhouse\.com\/cart\/add\?id=\d+&/;
+      function productHandleOf(href) {
+        const m = String(href || "").match(/^https?:\/\/(?:www\.)?newenglandsupplyhouse\.com\/(?:collections\/[^/?#]+\/)?products\/([a-z0-9][a-z0-9-]*)/i);
+        return m ? m[1].toLowerCase() : "";
+      }
+      function offerBuy(bubble, offer) {
+        if (!bubble || !offer || !Array.isArray(offer.items)) return;
+        const links = [...bubble.querySelectorAll("a[href]")].filter((a) => !a.classList.contains("buy"));
+        for (const item of offer.items) {
+          if (!item || !item.handle || !CART_ADD.test(item.href || "")) continue;
+          const link = links.find((a) => productHandleOf(a.getAttribute("href")) === item.handle);
+          if (!link) continue;
+          const btn = document.createElement("a");
+          btn.className = "buy";
+          btn.href = item.href;
+          btn.target = "_blank";
+          btn.rel = "noopener";
+          btn.textContent = "Add to cart";
+          btn.setAttribute("aria-label", "Add to cart: " + (item.title || item.handle));
+          btn.addEventListener("click", () => {
+            fetch("/api/buy-tap?tool=" + encodeURIComponent(finderTool), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ handle: item.handle, sessionId, tool: finderTool }),
+              keepalive: true
+            }).catch(() => {});
+          });
+          link.insertAdjacentElement("afterend", btn);
+        }
       }
 
       // ---- tap-to-answer -------------------------------------------------
@@ -1026,6 +1070,7 @@
             const reply = data.reply || "No response.";
             const replyBubble = addMessage("assistant", renderReply(reply));
             conversation.push({ role: "assistant", content: reply });
+            offerBuy(replyBubble, data.buy);
             offerOptions(replyBubble, splitOptions(reply).options);
             offerGuides(replyBubble, data.guides);
             if (data.guideGap) offerAnswerEmail(replyBubble);
@@ -1039,6 +1084,7 @@
           let streamed = "";
           let finalReply = "";
           let stockOffer = null;
+          let buyItems = null;
           let photoOffer = null;
           let guidesOffer = null;
           let gapOffer = false;
@@ -1067,6 +1113,7 @@
               } else if (name === "done" && data) {
                 finalReply = data.reply || "";
                 stockOffer = data.stockCheck || null;
+                buyItems = data.buy || null;
                 photoOffer = data.photoOffer || null;
                 guidesOffer = data.guides || null;
                 gapOffer = Boolean(data.guideGap);
@@ -1093,6 +1140,7 @@
               + (finalReply ? "" : `<p class="stream-note">That reply was cut off — please ask again.</p>`);
             scrollToBottom();
             conversation.push({ role: "assistant", content: answer });
+            if (finalReply) offerBuy(bubble, buyItems);
             if (finalReply) offerOptions(bubble, splitOptions(answer).options);
             if (finalReply) offerGuides(bubble, guidesOffer);
             if (finalReply && gapOffer) offerAnswerEmail(bubble);
