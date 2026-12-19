@@ -22,6 +22,7 @@ import { gateProductLinks, linkNamedProducts, linkStorePages, ONE_TAP_NOTE, stor
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
 import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
+import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1026,52 +1027,43 @@ function isDocumentRequest(conversation) {
   return /manual|manuals|document|documents|pdf|pdfs|datasheet|data sheet|spec|specs|submittal|instruction|instructions|wiring|troubleshooting/i.test(latestUserMessage);
 }
 
-async function searchDocumentsForQuery(query, vectorStoreId, apiKey, model, effort = "low") {
-  if (!query || !vectorStoreId) {
+// The manual library is searched directly (no model call), so it keeps working whichever
+// engine answers and whatever OpenAI's credit balance is. Relevance is still decided in code
+// (DOC_SCORE_MIN and documentMatchesQuery).
+async function searchDocumentsForQuery(query, vectorStoreId, apiKey) {
+  if (!query || !vectorStoreId || !apiKey) {
     return [];
   }
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
+  const response = await fetch(`https://api.openai.com/v1/vector_stores/${vectorStoreId}/search`, {
     method: "POST",
+    signal: AbortSignal.timeout(20000),
     headers: {
       "Authorization": `Bearer ${apiKey}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({
-      model,
-      store: false,
-      input: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "input_text",
-              text: `Find uploaded manuals, PDFs, spec sheets, and technical documents related to: ${query}`
-            }
-          ]
-        }
-      ],
-      tools: [
-        {
-          type: "file_search",
-          vector_store_ids: [vectorStoreId],
-          max_num_results: 8
-        }
-      ],
-      // This call runs *after* the main one on doc requests, so its latency lands on top
-      // of the reply the customer is already waiting for. It only has to run the retrieval
-      // — relevance filtering happens in code below — so it needs no deliberation.
-      reasoning: { effort },
-      include: ["file_search_call.results"]
-    })
+    body: JSON.stringify({ query: String(query).slice(0, 500), max_num_results: 8 })
   });
 
-  const payload = await response.json();
-  if (!response.ok) {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) {
+    console.error(`manual search failed: ${payload?.error?.message || response.status}`);
     return [];
   }
 
-  return extractFileSearchDocuments(payload);
+  // Same shape the file_search tool returned, so extractFileSearchDocuments reads it unchanged.
+  return extractFileSearchDocuments({
+    output: [{
+      type: "file_search_call",
+      results: (payload.data || []).map((r) => ({
+        file_id: r.file_id,
+        filename: r.filename,
+        attributes: r.attributes,
+        score: r.score,
+        text: (r.content || []).map((c) => c.text || "").join(" ")
+      }))
+    }]
+  });
 }
 
 // What the catalog search runs on: the latest message, or on a photo turn what was typed
@@ -2061,7 +2053,7 @@ async function searchProductContext(conversation, options = {}) {
   const askedMessage = options.message || latestSearchMessage(conversation, options);
   // A link to another site: what part its page is for (link-reader.mjs). Nothing is fetched
   // when the message has no such link.
-  const linkedPages = options.readLinks === false || options.message ? [] : await readCustomerLinks(askedMessage, { apiKey: process.env.OPENAI_API_KEY });
+  const linkedPages = options.readLinks === false || options.message ? [] : await readCustomerLinks(askedMessage, { apiKey: process.env.OPENAI_API_KEY, providers: providerOrder() });
   // Searched and ranked with pasted links read as words and "No. 1" / "#1" as the number 1.
   const latestUserMessage = searchableText(askedMessage, linkedPages);
   const searchCandidates = buildShopifySearchCandidates(latestUserMessage);
@@ -2525,8 +2517,10 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   const onDelta = typeof options.onDelta === "function" ? options.onDelta : null;
   const signal = options.signal || undefined;
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new Error("Missing OPENAI_API_KEY in .env.");
+  // Claude first, OpenAI second (claude.mjs); AI_PROVIDER=openai swaps them.
+  const providers = providerOrder();
+  if (!providers.length) {
+    throw new Error("Missing ANTHROPIC_API_KEY and OPENAI_API_KEY in .env.");
   }
 
   const config = cfg || loadConfig();
@@ -2570,12 +2564,15 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     ]
   }));
 
+  // This turn's notes (catalog results, photo, guides, stock and photo buttons), first to last.
+  const notes = [];
   // A customer's photo is read first, so the search runs on what it says (photo-reader.mjs).
   // null on every turn without a photo, and then nothing extra is called.
   const latestUser = [...conversation].reverse().find((m) => m && m.role === "user");
   const photoRead = isHelp ? null : await readCustomerPhotos(latestUser, {
     apiKey,
-    model: openaiModel(process.env.OPENAI_MODEL)
+    model: openaiModel(process.env.OPENAI_MODEL),
+    providers
   }).catch(() => null);
   // The Help Finder's material is the matching FAQ entries (help-finder.mjs), never the catalog.
   const shopifyContext = isHelp
@@ -2586,75 +2583,105 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   if (!isHelp && isStockAsk(getLatestUserMessage(conversation))) {
     // Names any part this chat already read as out of stock: no button is offered again
     // for it, so the model must not send the customer to one.
-    input.unshift({ role: "system", content: [{ type: "input_text", text: stockNoteFor(conversation) }] });
+    notes.unshift(stockNoteFor(conversation));
   }
   // A request to see a part: point at the "Show product photos" button (HVAC finder only; see photo-request.mjs).
   // Not when the customer is the one sending a photo ("here's a picture of the part").
   if (options.tool !== "lamp" && !isHelp && !photoRead && isPhotoAsk(getLatestUserMessage(conversation))) {
-    input.unshift({ role: "system", content: [{ type: "input_text", text: PHOTO_BUTTON_NOTE }] });
+    notes.unshift(PHOTO_BUTTON_NOTE);
   }
   // "Guides that match your question" (guides.mjs): the card carries the troubleshooting, so the
   // model is told to keep to the parts; and it is told which guides the customer already opened.
   const guideCardNote = guidesNote(options.guides);
-  if (guideCardNote) input.unshift({ role: "system", content: [{ type: "input_text", text: guideCardNote }] });
+  if (guideCardNote) notes.unshift(guideCardNote);
   const guideReadNote = openedNote(options.openedGuides);
-  if (guideReadNote) input.unshift({ role: "system", content: [{ type: "input_text", text: guideReadNote }] });
+  if (guideReadNote) notes.unshift(guideReadNote);
   const photoNote = photoContextNote(photoRead);
   if (photoNote) {
-    input.unshift({ role: "system", content: [{ type: "input_text", text: photoNote }] });
+    notes.unshift(photoNote);
   }
   if (shopifyContext?.text) {
-    input.unshift({
-      role: "system",
-      content: [
-        {
-          type: "input_text",
-          text: shopifyContext.text
-        }
-      ]
+    notes.unshift(shopifyContext.text);
+  }
+
+  // Agent behavior is managed in /admin (persisted in finder-config.json); the default is
+  // the Chatbase "Base Instructions" export adapted for these native tools.
+  const instructions = isHelp ? withTapToAnswer(config.instructions) : `${withTapToAnswer(config.instructions)}\n\n${ONE_TAP_NOTE}`;
+
+  const askClaude = async (emit) => {
+    const { text, usedWebSearch } = await claudeAnswer({
+      instructions,
+      notes,
+      messages: claudeMessages(conversation, { images: !isHelp }),
+      effort: reasoningEffort,
+      webSearch: enableWebSearch,
+      model: config.model,
+      onDelta: emit,
+      signal
     });
-  }
+    // Same shape as an OpenAI payload, so summarizeTools and extractResponseText read it unchanged.
+    return { output_text: text, output: usedWebSearch ? [{ type: "web_search_call" }] : [] };
+  };
 
-  const openAIResponse = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    signal,
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      model,
-      store: false,
-      input,
-      tools,
-      include: ["file_search_call.results"],
-      // Streaming changes WHEN the words arrive, not what they are: the completed
-      // payload is reassembled below and every gate downstream still runs on it.
-      ...(onDelta ? { stream: true } : {}),
-      // Finding a part in our own catalog is a lookup, not a puzzle. Left at the model's
-      // default effort this call burned ~832 of 986 output tokens on hidden reasoning and
-      // took ~13s; "low" answers the same question in ~5s. Tunable in /admin if replies
-      // ever start missing nuance — raise to "medium" before changing anything else.
-      reasoning: { effort: reasoningEffort },
-      // Agent behavior is managed in /admin (persisted in finder-config.json); the default is
-      // the Chatbase "Base Instructions" export adapted for these native tools.
-      instructions: isHelp ? withTapToAnswer(config.instructions) : `${withTapToAnswer(config.instructions)}\n\n${ONE_TAP_NOTE}`
-    })
-  });
+  const askOpenAI = async (onDelta) => {
+    const openAIResponse = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      signal,
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        store: false,
+        input: [...notes.map((text) => ({ role: "system", content: [{ type: "input_text", text }] })), ...input],
+        tools,
+        include: ["file_search_call.results"],
+        // Streaming changes WHEN the words arrive, not what they are: the completed
+        // payload is reassembled below and every gate downstream still runs on it.
+        ...(onDelta ? { stream: true } : {}),
+        // Finding a part in our own catalog is a lookup, not a puzzle. Left at the model's
+        // default effort this call burned ~832 of 986 output tokens on hidden reasoning and
+        // took ~13s; "low" answers the same question in ~5s. Tunable in /admin if replies
+        // ever start missing nuance — raise to "medium" before changing anything else.
+        reasoning: { effort: reasoningEffort },
+        instructions
+      })
+    });
 
-  if (!openAIResponse.ok) {
-    let message = "OpenAI request failed.";
-    try {
-      message = (await openAIResponse.json())?.error?.message || message;
-    } catch {
-      // non-JSON upstream error body; the generic message stands
+    if (!openAIResponse.ok) {
+      let message = "OpenAI request failed.";
+      try {
+        message = (await openAIResponse.json())?.error?.message || message;
+      } catch {
+        // non-JSON upstream error body; the generic message stands
+      }
+      throw new Error(message);
     }
-    throw new Error(message);
-  }
 
-  const payload = onDelta
-    ? await consumeResponseStream(openAIResponse, onDelta)
-    : await openAIResponse.json();
+    return onDelta
+      ? consumeResponseStream(openAIResponse, onDelta)
+      : openAIResponse.json();
+  };
+
+  // The second engine is asked only when the first failed before any words reached the
+  // customer: once a reply has started on screen it can't be swapped for another.
+  let payload = null;
+  let lastError = null;
+  for (const provider of providers) {
+    let started = false;
+    const emit = onDelta ? (text) => { started = true; onDelta(text); } : null;
+    try {
+      payload = provider === "claude" ? await askClaude(emit) : await askOpenAI(emit);
+      break;
+    } catch (error) {
+      lastError = error;
+      if (error?.name === "AbortError" || signal?.aborted) throw error;
+      console.error(`finder (${options.tool || "hvac"}): ${provider} failed: ${error.message}`);
+      if (started) throw error;
+    }
+  }
+  if (!payload) throw lastError || new Error("No AI engine answered.");
 
   return {
     payload,
@@ -3346,9 +3373,7 @@ const server = createServer(async (request, response) => {
         ? searchDocumentsForQuery(
             docQuery,
             process.env.OPENAI_VECTOR_STORE_ID,
-            process.env.OPENAI_API_KEY,
-            openaiModel(process.env.OPENAI_MODEL),
-            resolveReasoningEffort(cfg)
+            process.env.OPENAI_API_KEY
           ).catch(() => [])
         : Promise.resolve([]);
 
@@ -3508,6 +3533,7 @@ const server = createServer(async (request, response) => {
         if (!response.writableEnded) response.end();
         return;
       }
+      console.error(`chat failed (${tool}): ${error.message}`);
       if (sseOpen) {
         sse("error", { error: error.message });
         if (!response.writableEnded) response.end();

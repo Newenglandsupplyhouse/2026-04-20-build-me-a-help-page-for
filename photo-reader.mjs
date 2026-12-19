@@ -1,4 +1,5 @@
 import { openaiModel } from "./openai-model.mjs";
+import { claudeJson, imageBlock } from "./claude.mjs";
 // What a customer's photo says, read before the catalog search runs.
 //
 // A photo sent with nothing typed reaches the finder as "Here's a photo of my part — can you
@@ -62,12 +63,34 @@ export function photoImages(message) {
 
 // { ok, brand, partType, numbers, webPage, site } when the latest message carries a photo
 // (ok:false if it couldn't be read); null when there is no photo, and then nothing is called.
-export async function readCustomerPhotos(message, { apiKey, model } = {}) {
+export async function readCustomerPhotos(message, { apiKey, model, providers = ["openai"] } = {}) {
   const images = photoImages(message);
   if (!images.length) return null;
   const empty = { ok: false, brand: "", partType: "", numbers: [], webPage: false, site: "" };
-  if (!apiKey) return empty;
-  try {
+  // The engines in the finder's order (claude.mjs providerOrder); the next one is tried if one fails.
+  for (const provider of providers) {
+    const json = provider === "claude"
+      ? await readWithClaude(images).catch(() => null)
+      : await readWithOpenAI(images, { apiKey, model }).catch(() => null);
+    if (json) return photoResult(json);
+  }
+  return empty;
+}
+
+async function readWithClaude(images) {
+  const blocks = images.map(imageBlock).filter(Boolean);
+  if (!blocks.length) return null;
+  return claudeJson({
+    system: INSTRUCTIONS,
+    content: [...blocks, { type: "text", text: "Read this customer's photo." }],
+    schema: SCHEMA,
+    timeoutMs: READ_TIMEOUT_MS
+  });
+}
+
+async function readWithOpenAI(images, { apiKey, model }) {
+  if (!apiKey) return null;
+  {
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -87,11 +110,16 @@ export async function readCustomerPhotos(message, { apiKey, model } = {}) {
         text: { format: { type: "json_schema", name: "photo_read", strict: true, schema: SCHEMA } }
       })
     });
-    if (!response.ok) return empty;
+    if (!response.ok) return null;
     const payload = await response.json();
     const text = (payload.output || []).filter((o) => o.type === "message")
       .flatMap((o) => o.content || []).map((c) => c.text || "").join("");
-    const json = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || "{}");
+    return JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || "{}");
+  }
+}
+
+function photoResult(json) {
+  {
     const numbers = [...new Set((Array.isArray(json.part_numbers) ? json.part_numbers : []).map(usableNumber).filter(Boolean))]
       .slice(0, MAX_NUMBERS);
     return {
@@ -102,8 +130,6 @@ export async function readCustomerPhotos(message, { apiKey, model } = {}) {
       webPage: json.web_page === true,
       site: clean(json.web_site, 60)
     };
-  } catch {
-    return empty;
   }
 }
 
