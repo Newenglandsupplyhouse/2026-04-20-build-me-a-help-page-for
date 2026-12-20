@@ -24,7 +24,7 @@ import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.
 import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
 import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
-import { CATALOG_SEARCH_NOTE, CATALOG_SEARCH_TOOL, MAX_SEARCH_STEPS, finderSearchOn } from "./catalog-search.mjs";
+import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1710,7 +1710,7 @@ const PRODUCT_WORD_BONUS = 25;
 // noise: wattage/voltage ("200W", "24V"), import and date markers, the stock-sync state
 // tags, plain category words, anything with a space (a part number never has one - the
 // lamp/filter cross-sell tag "Home Cinema 8350-FILTER" does), and anything already in the title.
-function crossReferenceTags(product) {
+function crossReferenceTags(product, limit = 12) {
   const titleUp = String(product.title || "").toUpperCase();
   return (product.tags || []).filter((t) =>
     t.length >= 4 && /[0-9]/.test(t) && /[A-Za-z-]/.test(t) && !t.includes(" ") &&
@@ -1718,7 +1718,7 @@ function crossReferenceTags(product) {
     !/^import-/i.test(t) && !/^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$/.test(t) &&
     !/^(oos-|supplier-|core-|nesh-|gyt-|mm-)/i.test(t) &&
     !titleUp.includes(t.toUpperCase())
-  ).slice(0, 12);
+  ).slice(0, limit);
 }
 
 // A part code that matches a cross-reference tag counts almost like a title match. Kept
@@ -2612,11 +2612,19 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     ? withTapToAnswer(config.instructions)
     : [withTapToAnswer(config.instructions), ONE_TAP_NOTE, ...answerStyleNotes(options.tool)].join("\n\n");
 
-  // The finder's own catalog search (catalog-search.mjs): Claude may search again before it
-  // replies. What each search found is kept so its links count as found (link gate, Add to cart).
+  // The finder's own lookups (catalog-search.mjs): Claude may search the catalog again and read a
+  // listing in full before it replies. What each lookup found is kept so its links count as found
+  // (link gate, Add to cart).
   const searchOn = finderSearchOn(isHelp ? "help" : options.tool);
   const ownSearches = [];
   const runCatalogSearch = async (name, input) => {
+    if (name === READ_LISTING_TOOL.name) {
+      const listing = await readListing(input?.handle);
+      if (!listing) return "We have no live listing with that handle. Only read handles a search result showed.";
+      ownSearches.push({ query: `read ${listing.handle}`, handles: [listing.handle], products: [{ handle: listing.handle, title: listing.title }] });
+      console.log(`finder (${options.tool || "hvac"}): read listing ${listing.handle}`);
+      return listing.text;
+    }
     if (name !== CATALOG_SEARCH_TOOL.name) throw new Error(`no tool named ${name}`);
     const query = String(input?.query || "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (!query) return "The search was empty. Give the words to search for.";
@@ -2628,15 +2636,22 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
 
   const askClaude = async (emit) => {
     const { text, usedWebSearch } = await claudeAnswer({
-      instructions: searchOn ? `${instructions}\n\n${CATALOG_SEARCH_NOTE}` : instructions,
-      notes,
+      instructions: searchOn ? `${instructions}\n\n${finderMethod({ web: enableWebSearch })}` : instructions,
+      notes: searchOn ? [...notes, LOOK_FIRST_NOTE] : notes,
       messages: claudeMessages(conversation, { images: !isHelp }),
-      effort: reasoningEffort,
+      effort: searchOn ? methodEffort(reasoningEffort) : reasoningEffort,
       webSearch: enableWebSearch,
       model: config.model,
       onDelta: emit,
       signal,
-      ...(searchOn ? { tools: [CATALOG_SEARCH_TOOL], runTool: runCatalogSearch, maxToolRounds: MAX_SEARCH_STEPS } : {})
+      ...(searchOn ? {
+        tools: [CATALOG_SEARCH_TOOL, READ_LISTING_TOOL],
+        runTool: runCatalogSearch,
+        maxToolRounds: MAX_SEARCH_STEPS,
+        webMaxUses: WEB_LOOKUPS,
+        // Tells the page what the wait is for ("Searching the catalog…").
+        onStatus: typeof options.onStatus === "function" ? (toolName) => options.onStatus(lookupStatus(toolName)) : null
+      } : {})
     });
     // Same shape as an OpenAI payload, so summarizeTools and extractResponseText read it unchanged.
     return { output_text: text, output: usedWebSearch ? [{ type: "web_search_call" }] : [] };
@@ -2711,6 +2726,89 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     catalog: shopifyContext || ownSearches.length ? withOwnSearches(shopifyContext, ownSearches) : null,
     photoRead
   };
+}
+
+// read_listing (catalog-search.mjs): one live listing in full, so a match can be checked before
+// it is offered. null when no published listing has that handle. The supplier (vendor) is
+// confidential and is never included.
+async function readListing(rawHandle) {
+  const storeDomain = process.env.SHOPIFY_STORE_DOMAIN;
+  const storefrontToken = process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN;
+  const apiVersion = process.env.SHOPIFY_API_VERSION || "2026-01";
+  if (!storeDomain || !storefrontToken) throw new Error("the catalog is not connected");
+  // A handle, or a product page address that ends in one.
+  const handle = String(rawHandle || "").trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop() || "";
+  if (!/^[a-z0-9][a-z0-9_-]{0,254}$/.test(handle)) return null;
+  const res = await fetch(`https://${storeDomain}/api/${apiVersion}/graphql.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Shopify-Storefront-Access-Token": storefrontToken },
+    body: JSON.stringify({
+      query: `query Listing($handle: String!) { product(handle: $handle) {
+        title handle productType vendor tags availableForSale description onlineStoreUrl
+        collections(first: 12) { nodes { handle } }
+        priceRange { minVariantPrice { amount currencyCode } }
+        variants(first: 10) { nodes { title availableForSale sku price { amount currencyCode } } }
+      } }`,
+      variables: { handle }
+    }),
+    signal: AbortSignal.timeout(6000)
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || payload.errors?.length) throw new Error(payload?.errors?.[0]?.message || `the listing could not be read (${res.status})`);
+  const product = payload?.data?.product;
+  if (!product?.handle || !product.onlineStoreUrl) return null;
+  const crossRefs = crossReferenceTags(product, 40);
+  const lamp = lampType(product);
+  const equipment = isEquipmentListing(product);
+  const minPrice = product.priceRange?.minVariantPrice;
+  const variants = product.variants?.nodes || [];
+  const skus = [...new Set(variants.map((v) => String(v.sku || "").trim()).filter(Boolean))];
+  const variantSummary = variants.length > 1
+    ? variants.map((v) => `${v.title} (${v.availableForSale ? "in stock" : "out of stock"}${v.price ? `, ${v.price.amount} ${v.price.currencyCode}` : ""})`).join("; ")
+    : "";
+  const text = [
+    [
+      `- ${product.title}`,
+      product.productType ? `type: ${product.productType}` : "",
+      lamp ? `lamp type: ${lamp}` : "",
+      crossRefs.length ? `cross-reference: ${crossRefs.join(", ")}` : "cross-reference: none listed",
+      `availability: ${product.availableForSale ? "available" : "unavailable"}`,
+      `price: ${minPrice ? `${minPrice.amount} ${minPrice.currencyCode}` : "price unavailable"}`,
+      `handle: ${product.handle}`,
+      `url: ${product.onlineStoreUrl}`,
+      skus.length ? `sku: ${skus.join(", ")}` : "",
+      variantSummary ? `variants: ${variantSummary}` : ""
+    ].filter(Boolean).join(" | "),
+    // Jason, 2026-12-19: "call us ok for cats and nesh equip products". Those listings keep their
+    // call line; every other listing has it taken out.
+    equipment ? "NESH Equipment listing: if its description says to call, you may give that number as our own line (\"Call us at ...\")." : "",
+    `full description: ${(equipment ? String(product.description || "").replace(/\s+/g, " ").trim() : withoutContactLines(product.description)).slice(0, 2500) || "(none)"}`
+  ].filter(Boolean).join("\n");
+  return { handle: product.handle, title: product.title, text };
+}
+
+// A catalytic converter, DPF or NESH Equipment listing: the collections the theme gives the
+// Equipment look (snippets/nesh-equip-flag.liquid), or their tags and product types.
+const EQUIPMENT_COLLECTIONS = /^(replacement-catalytic-converters-bandit-morbark-vermeer|metavic-log-loader-parts-accessories|industrial-equipment-parts|equipment-for-sale|chipper-knives|tree-care.*)$/;
+function isEquipmentListing(product) {
+  const tags = (product.tags || []).map((t) => String(t).toLowerCase());
+  return (product.collections?.nodes || []).some((c) => EQUIPMENT_COLLECTIONS.test(String(c?.handle || "")))
+    || tags.some((t) => /^(catalytic[- ]converter|industrial-equipment|wood[- ]chipper|dpf|dpf-cleaning)$/.test(t))
+    || /wood chipper|industrial equipment|equipment (parts|service)|cab glass/i.test(String(product.productType || ""));
+}
+
+// The finders give no phone number or email address (Jason: no contact or call line in the
+// finders), except on the equipment listings above. A few other listings say "call us at ..." in
+// their description; those sentences are left out of what the model reads, so it has nothing to
+// pass on.
+function withoutContactLines(description) {
+  return String(description || "").replace(/\s+/g, " ").trim()
+    .split(/(?<=[.!?])\s+/)
+    // A phone number counts only beside a word about calling: a Sanyo lamp number (610-349-0847)
+    // has the same shape and must stay.
+    .filter((sentence) => !/[\w.+-]+@[\w-]+\.[a-z]{2,}/i.test(sentence)
+      && !(/\b(call|phone|tel|text|reach|contact)\b/i.test(sentence) && /\(?\b\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/.test(sentence)))
+    .join(" ");
 }
 
 function withOwnSearches(base, searches) {
@@ -3447,7 +3545,7 @@ const server = createServer(async (request, response) => {
       const openAIResponse = list
         ? { usedSources: ["the projector list lookup"], payload: { output: [], output_text: list.text }, catalog: { query: "projector list", handles: list.handles }, photoRead: null }
         : await createOpenAIResponse(conversation, cfg, wantsStream
-        ? { onDelta: (text) => sse("delta", { text }), signal: abort.signal, tool, guides, openedGuides }
+        ? { onDelta: (text) => sse("delta", { text }), onStatus: (text) => sse("status", { text }), signal: abort.signal, tool, guides, openedGuides }
         : { tool, guides, openedGuides });
       const usedSources = [
         ...openAIResponse.usedSources,
