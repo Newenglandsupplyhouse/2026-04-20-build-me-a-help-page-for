@@ -10,3 +10,7 @@ __pycache__/
 .search-test-*.mjs
 
 node_modules/
+
+# The manual library when the finder runs on a PC (on the server it is on the disk)
+manuals.db*
+manual-files/

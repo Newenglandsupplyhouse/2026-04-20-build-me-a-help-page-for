@@ -128,6 +128,8 @@
     .kb-file { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); font-size: 13px; }
     .kb-file:last-child { border-bottom: 0; }
     .kb-file .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kb-file .name a { color: inherit; text-decoration: none; }
+    .kb-file .name a:hover { text-decoration: underline; }
     .kb-file .meta { color: var(--muted); font-size: 11.5px; flex: 0 0 auto; }
     .chip-row { display: grid; grid-template-columns: 1.2fr 1fr 1.6fr; gap: 8px; margin-bottom: 8px; }
 
@@ -297,22 +299,23 @@
     <!-- ============ KNOWLEDGE ============ -->
     <section id="knowledge">
       <h1>Knowledge base</h1>
-      <div class="sub">The manuals the agent searches — your own OpenAI vector store. No 20&nbsp;MB cap here.</div>
+      <div class="sub">The manuals the finder searches when a customer asks for one. They are kept on the finder's own server, in its own search index. No outside service is involved.</div>
       <div class="note plain">One shared library, not one per tool. Only the <b>AI HVAC Parts Finder</b> searches it — the Projector Lamp Finder has documents turned off and never reads these files.</div>
       <div class="note plain" id="kb-lamp-note" style="display:none">You are editing the <b>AI Projector Lamp Finder</b>, so these files are read-only here. Switch to the <b>AI HVAC Parts Finder</b> on the left to add or delete documents.</div>
       <div class="card">
         <h2>Add a quick note</h2>
-        <p class="hint">Text the agent should know — a policy, a cross-reference, a correction. Saved as a document in the knowledge base.</p>
+        <p class="hint">A short text document, saved in the library. It is listed, with a link to open it, when a customer asks for a document on that subject. The AI does not read notes: rules for the AI go under Instructions.</p>
         <input type="text" id="snip-title" placeholder="Title, e.g. capacitor-strap-brackets">
         <textarea id="snip-body" rows="4" placeholder="e.g. We stock universal round-capacitor strap brackets for 1.75–2.0 inch cans; SKU UB-STRAP-2, $6.95."></textarea>
         <button class="primary" id="kb-add-note" onclick="addSnippet()">Add to knowledge base</button>
       </div>
       <div class="card">
         <h2>Documents <span id="kb-usage" style="color:var(--muted);font-size:12px;font-weight:400;margin-left:8px"></span></h2>
-        <p class="hint">Large libraries take ~30s to list. PDFs work best when their text is selectable.</p>
+        <p class="hint">A PDF needs selectable text. A scanned PDF (pictures of pages) has no words to search and is refused.</p>
         <input type="text" id="kb-filter" placeholder="Filter files by name…" oninput="filterKb()" style="margin-bottom:10px">
         <div id="kb-list" style="margin-bottom:10px; max-height: 420px; overflow-y: auto;">Loading…</div>
         <input type="file" id="kb-upload" accept=".pdf,.txt,.docx,.md" style="display:none" onchange="uploadKb(this.files[0])">
+        <input type="text" id="kb-link" placeholder="Link customers will open, e.g. a Google Drive link (optional). Left blank, the finder keeps the file and opens it from its own address." style="margin-bottom:10px">
         <button class="small" id="kb-upload-btn" onclick="el('kb-upload').click()">⬆ Upload document</button>
       </div>
     </section>
@@ -1024,7 +1027,8 @@
         d.files.forEach((f) => {
           const row = document.createElement("div");
           row.className = "kb-file";
-          row.innerHTML = `<span class="name">${esc(f.filename)}</span><span class="meta">${fmtSize(f.bytes || 0)} · ${esc(f.status)}</span>`;
+          const shownName = f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.filename)}</a>` : `${esc(f.filename)} <span class="meta">(no link)</span>`;
+          row.innerHTML = `<span class="name">${shownName}</span><span class="meta">${fmtSize(f.bytes || 0)}</span>`;
           const del = document.createElement("button");
           del.className = "small danger"; del.textContent = "Delete";
           del.onclick = async () => {
@@ -1040,7 +1044,7 @@
         el("kb-list").innerHTML = `<span class="empty" style="color:var(--red)">Couldn't load files: ${esc(e.message)}</span>`;
       }
     }
-    // One shared vector store, HVAC-only in effect (server: wantsDocuments = tool !== "lamp").
+    // One shared library, HVAC-only in effect (server: wantsDocuments = tool !== "lamp").
     // Block writes from a lamp-labelled screen so a lamp-mode delete can't strip HVAC manuals
     // and a lamp-mode upload can't inject noise into live HVAC retrieval.
     function kbLocked() {
@@ -1058,8 +1062,8 @@
         fr.onload = () => res(fr.result.split(",")[1]); fr.onerror = rej;
         fr.readAsDataURL(file);
       });
-      const r = await fetch("/admin/api/kb", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, base64: b64 }) });
-      if (r.ok) { flash("Uploaded ✓ (indexing takes a minute)"); loadKb(); }
+      const r = await fetch("/admin/api/kb", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, base64: b64, url: el("kb-link").value.trim() }) });
+      if (r.ok) { flash("Uploaded ✓ Customers can be shown it now."); el("kb-link").value = ""; loadKb(); }
       else flash("Upload failed: " + ((await r.json()).error || r.status), false);
       el("kb-upload").value = "";
     }
@@ -1071,7 +1075,7 @@
       const filename = `note-${title}.md`;
       const b64 = btoa(unescape(encodeURIComponent(`# ${el("snip-title").value.trim() || "Store note"}\n\n${body}\n`)));
       const r = await fetch("/admin/api/kb", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename, base64: b64 }) });
-      if (r.ok) { flash("Note added ✓ (indexing takes a minute)"); el("snip-title").value = ""; el("snip-body").value = ""; loadKb(); }
+      if (r.ok) { flash("Note added ✓"); el("snip-title").value = ""; el("snip-body").value = ""; loadKb(); }
       else flash("Failed: " + ((await r.json()).error || r.status), false);
     }
 
