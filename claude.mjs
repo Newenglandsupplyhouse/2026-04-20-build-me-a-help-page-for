@@ -90,20 +90,33 @@ function logUsage(model, used) {
   const cost = p
     ? (used.input * p[0] + used.cacheRead * p[1] + used.cacheWrite * p[2] + used.output * p[3]) / 1e6 + used.searches * 0.01
     : null;
-  console.log(`claude usage ${model}: in ${used.input}, cache read ${used.cacheRead}, cache write ${used.cacheWrite}, out ${used.output}, searches ${used.searches}${cost === null ? "" : `, about $${cost.toFixed(4)}`}`);
+  console.log(`claude usage ${model}: in ${used.input}, cache read ${used.cacheRead}, cache write ${used.cacheWrite}, out ${used.output}, searches ${used.searches}${used.catalog ? `, catalog searches ${used.catalog}` : ""}${cost === null ? "" : `, about $${cost.toFixed(4)}`}`);
 }
 
 const searched = (message) => (message?.content || []).some((b) => b.type === "server_tool_use");
 
+// How many characters of a step's words wait to see whether the step ends in a catalog search.
+// A line about searching is shorter than this; a reply's first sentences, once this long, stream.
+const HOLD_CHARS = 160;
+
 // One finder answer. system: [stable instructions, ...this turn's notes]; the instructions are
 // cached so each chat doesn't pay for the whole prompt again. onDelta streams the words as they
 // come. Returns { text, usedWebSearch }.
-export async function claudeAnswer({ instructions, notes = [], messages, effort = "low", webSearch = false, model, onDelta = null, signal } = {}) {
+//
+// tools + runTool: the finder's own catalog search (catalog-search.mjs). When Claude asks for a
+// search, runTool(name, input) runs it here and the answer carries on with the results. Searches
+// asked for in one step run together. After maxToolRounds steps, a further ask is told to answer
+// from what it has, so a reply always comes.
+export async function claudeAnswer({ instructions, notes = [], messages, effort = "low", webSearch = false, model, onDelta = null, signal, tools: clientTools = [], runTool = null, maxToolRounds = 2 } = {}) {
   if (!messages?.length) throw new Error("Nothing to answer.");
   const system = [
     { type: "text", text: String(instructions || ""), cache_control: { type: "ephemeral" } },
     ...notes.filter(Boolean).map((text) => ({ type: "text", text: String(text) }))
   ].filter((b) => b.text);
+  const tools = [
+    ...(webSearch ? [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }] : []),
+    ...(runTool ? clientTools : [])
+  ];
   const params = {
     model: claudeModel(model),
     max_tokens: 16000,
@@ -111,17 +124,50 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
     messages,
     output_config: { effort: claudeEffort(effort) },
     ...FALLBACK,
-    ...(webSearch ? { tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }] } : {})
+    ...(tools.length ? { tools } : {})
   };
   let text = "";
   let usedWebSearch = false;
-  const used = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, searches: 0 };
+  let toolRounds = 0;
+  const used = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, searches: 0, catalog: 0 };
+  // Before a search Claude sometimes writes a line about it ("Searching for exact number
+  // variants."), which is not for the customer. With searching on, each step's first words are
+  // held back until there are HOLD_CHARS of them or the step ends: a step that ends in a search
+  // loses its held words, and any other step shows them and streams on as usual.
+  const holding = Boolean(runTool);
+  let streamed = false;
+  // The step before this one ended in a search, so this step's words start a new paragraph
+  // (a step after a web-search pause carries on the same sentence instead).
+  let afterSearch = false;
   // A web search can pause a long turn (stop_reason "pause_turn"); it is picked up where it stopped.
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < 4 + maxToolRounds; round += 1) {
     const stream = claudeClient().beta.messages.stream(params, { signal });
-    if (onDelta) stream.on("text", (delta) => onDelta(delta));
+    let held = "";
+    let shown = !holding;
+    const show = (words, first) => {
+      if (!onDelta || !words) return;
+      if (first && streamed && afterSearch) onDelta("\n\n");
+      streamed = true;
+      onDelta(words);
+    };
+    stream.on("text", (delta) => {
+      if (shown) return show(delta, false);
+      held += delta;
+      if (held.length >= HOLD_CHARS) {
+        shown = true;
+        show(held, true);
+      }
+    });
     const message = await stream.finalMessage();
-    text += textOf(message);
+    const toSearch = message.stop_reason === "tool_use" && Boolean(runTool);
+    if (!shown && !toSearch) {
+      shown = true;
+      show(held, true);
+    }
+    // What the customer saw is what is saved: a held line before a search is dropped from both.
+    const said = shown ? textOf(message) : "";
+    if (said) text = afterSearch && text.trim() && said.trim() ? `${text}\n\n${said}` : text + said;
+    afterSearch = toSearch;
     usedWebSearch ||= searched(message);
     const u = message.usage || {};
     used.input += u.input_tokens || 0;
@@ -131,6 +177,23 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
     used.searches += u.server_tool_use?.web_search_requests || 0;
     if (message.stop_reason === "pause_turn") {
       params.messages = [...params.messages, { role: "assistant", content: message.content }];
+      continue;
+    }
+    if (message.stop_reason === "tool_use" && runTool) {
+      toolRounds += 1;
+      const calls = message.content.filter((b) => b.type === "tool_use");
+      const results = await Promise.all(calls.map(async (call) => {
+        if (toolRounds > maxToolRounds) {
+          return { type: "tool_result", tool_use_id: call.id, is_error: true, content: "No more searches for this reply. Answer the customer now from the results you already have." };
+        }
+        try {
+          used.catalog += 1;
+          return { type: "tool_result", tool_use_id: call.id, content: String(await runTool(call.name, call.input)) };
+        } catch (error) {
+          return { type: "tool_result", tool_use_id: call.id, is_error: true, content: `The search failed (${error.message}). Answer from the results you already have.` };
+        }
+      }));
+      params.messages = [...params.messages, { role: "assistant", content: message.content }, { role: "user", content: results }];
       continue;
     }
     if (message.stop_reason === "refusal" && !text.trim()) {

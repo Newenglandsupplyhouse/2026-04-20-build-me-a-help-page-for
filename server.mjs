@@ -24,6 +24,7 @@ import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.
 import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
 import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
+import { CATALOG_SEARCH_NOTE, CATALOG_SEARCH_TOOL, MAX_SEARCH_STEPS, finderSearchOn } from "./catalog-search.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2611,16 +2612,31 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     ? withTapToAnswer(config.instructions)
     : [withTapToAnswer(config.instructions), ONE_TAP_NOTE, ...answerStyleNotes(options.tool)].join("\n\n");
 
+  // The finder's own catalog search (catalog-search.mjs): Claude may search again before it
+  // replies. What each search found is kept so its links count as found (link gate, Add to cart).
+  const searchOn = finderSearchOn(isHelp ? "help" : options.tool);
+  const ownSearches = [];
+  const runCatalogSearch = async (name, input) => {
+    if (name !== CATALOG_SEARCH_TOOL.name) throw new Error(`no tool named ${name}`);
+    const query = String(input?.query || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!query) return "The search was empty. Give the words to search for.";
+    const found = await searchProductContext(conversation, { tool: options.tool, message: query, readLinks: false });
+    ownSearches.push({ query, handles: found?.handles || [], products: found?.products || [] });
+    console.log(`finder (${options.tool || "hvac"}): searched "${query}" -> ${(found?.handles || []).length} listings`);
+    return found?.text || `Live Shopify product search for "${query}" returned no matches.`;
+  };
+
   const askClaude = async (emit) => {
     const { text, usedWebSearch } = await claudeAnswer({
-      instructions,
+      instructions: searchOn ? `${instructions}\n\n${CATALOG_SEARCH_NOTE}` : instructions,
       notes,
       messages: claudeMessages(conversation, { images: !isHelp }),
       effort: reasoningEffort,
       webSearch: enableWebSearch,
       model: config.model,
       onDelta: emit,
-      signal
+      signal,
+      ...(searchOn ? { tools: [CATALOG_SEARCH_TOOL], runTool: runCatalogSearch, maxToolRounds: MAX_SEARCH_STEPS } : {})
     });
     // Same shape as an OpenAI payload, so summarizeTools and extractResponseText read it unchanged.
     return { output_text: text, output: usedWebSearch ? [{ type: "web_search_call" }] : [] };
@@ -2689,10 +2705,21 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   return {
     payload,
     usedSources: shopifyContext?.text ? [isHelp ? "faq" : "shopify"] : [],
-    // null = the catalog search didn't run (no store credentials, or nothing to search on)
-    catalog: shopifyContext ? { query: shopifyContext.searchQuery || "", handles: shopifyContext.handles || [], products: shopifyContext.products || [] } : null,
+    // null = the catalog search didn't run (no store credentials, or nothing to search on).
+    // The finder's own searches count too: the link gate trusts what they found, and the CRM's
+    // gap report sees that the search did return it.
+    catalog: shopifyContext || ownSearches.length ? withOwnSearches(shopifyContext, ownSearches) : null,
     photoRead
   };
+}
+
+function withOwnSearches(base, searches) {
+  const handles = [...new Set([...(base?.handles || []), ...searches.flatMap((s) => s.handles)])];
+  const seen = new Set();
+  const products = [...(base?.products || []), ...searches.flatMap((s) => s.products)]
+    .filter((p) => p?.handle && !seen.has(p.handle) && seen.add(p.handle));
+  const query = [base?.searchQuery || "", ...searches.map((s) => `+ ${s.query}`)].filter(Boolean).join(" ");
+  return { query, handles, products };
 }
 
 // Guide taps and feedback write a CRM row each, so one address gets a fair number an hour and no more.
