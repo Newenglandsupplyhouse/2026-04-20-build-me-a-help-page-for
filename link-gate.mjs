@@ -130,7 +130,8 @@ export async function gateProductLinks(reply, { trusted = [], lookup, search } =
 // sent the customer to our contact page came without one. So the links are added here, in code.
 
 const DASHES = "-\u2010\u2011\u2012\u2013";
-const RATING = /^\d+(?:[./-]\d+)*(?:v|vac|vdc|volt|hz|hp|mfd|uf|btu|btuh|mbh|w|watt|a|amp|f|psi|rpm|k|mm|in|ft|lb|oz|gph|gpm|cfm|ton|stage|speed|spd|pole|wire|way|zone|pack|ph|phase)s?$/i;
+// "2-Speed", "3-Wire", "1-Stage": a count and a unit joined by a dash is a rating too, not a part number.
+const RATING = /^\d+(?:[./-]\d+)*-?(?:v|vac|vdc|volt|hz|hp|mfd|uf|btu|btuh|mbh|w|watt|a|amp|f|psi|rpm|k|mm|in|ft|lb|oz|gph|gpm|cfm|ton|stage|speed|spd|pole|wire|way|zone|pack|ph|phase)s?$/i;
 const SIZE = /^\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+$|^\d{1,3}(?:[-/]\d{1,3}){1,3}[a-z"]*$/i;
 const REFRIGERANT = /^r-?\d{2,3}[a-z]?$/i;
 const PROJECTOR_TITLE = /\b(?:projector|projection|tv)\b/i;
@@ -260,6 +261,60 @@ export function linkNamedProducts(reply, products = []) {
   return picks.length ? { reply: putLinks(text, picks), added: picks.map((p) => p.handle) } : result;
 }
 
+// ---- every choice that is a part is a link too ----------------------------------------------
+//
+// Jason, 2026-12-20: "whenever we're giving a suggestion or option, make sure that they are
+// always hyperlinks. Always make it easy for the user to get to the product. And don't forget
+// add to cart."
+//
+// The page turns a final "Options: A | B" line into tap buttons, and a tap only sends the choice
+// as the customer's next message. In a re-ask of 299 real questions (2026-12-20) "Carrier furnace
+// ignitor" came back as "What number is on yours?" with Options: Carrier LH33ZG001 | Carrier
+// LH33WZ008 | ... and no link to any of them. The prompt (ONE_TAP_NOTE) asks for each choice to
+// be listed with its link; where a reply still leaves one out, the listing is added here as a
+// bullet above the buttons. Add to cart follows from the link (buy-button.mjs).
+const OPTIONS_LINE = /^[ \t]*(?:\*\*)?options(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(.*)$/im;
+const MAX_OPTION_LINKS = 4;
+
+// products: [{ handle, title, price?, available? }], the listings the searches found, best match first.
+export function linkOptionParts(reply, products = []) {
+  const text = String(reply || "");
+  const result = { reply: text, added: [] };
+  const line = text.match(OPTIONS_LINE);
+  if (!line || !products.length) return result;
+
+  const linked = new Set(storeLinksIn(text).map((l) => l.handle));
+  const listings = products
+    .filter((p) => p && HANDLE.test(String(p.handle || "")) && p.title)
+    .map((p) => ({ ...p, codes: partNumbersInTitle(p.title).map(squash) }));
+
+  const picks = [];
+  for (const raw of line[1].split("|")) {
+    const option = raw.replace(/\*\*/g, "").trim();
+    if (!option) continue;
+    // A choice that names a part number gets the first listing that carries it (best match first).
+    // A choice in words ("Goodman rollout switch") is a kind of part, not one part: tapping it
+    // brings up those parts with their links, and picking one listing for it here would be a guess.
+    const codes = partNumbersInTitle(option).map(squash);
+    const match = codes.length ? listings.find((p) => codes.some((c) => p.codes.includes(c))) : null;
+    if (match && !linked.has(match.handle) && !picks.some((p) => p.handle === match.handle)) picks.push(match);
+    if (picks.length >= MAX_OPTION_LINKS) break;
+  }
+  if (!picks.length) return result;
+
+  // Written the way the finder has always listed parts (name, price, "Product page"), and put
+  // where it always put them: above the question, so the reply looks the same as any other list.
+  const bullets = picks.map((p) => `- **${p.title}**${p.price ? ` \u2014 ${p.price}` : ""}${p.available === false ? " \u2014 Sold out right now" : ""} \u2014 [Product page](${STORE}/products/${p.handle})`).join("\n");
+  const before = text.slice(0, line.index).replace(/\s+$/, "");
+  const paragraphs = before.split(/\n{2,}/);
+  const last = paragraphs[paragraphs.length - 1] || "";
+  const questionLast = paragraphs.length > 1 && /\?\s*$/.test(last) && !/^[ \t]*[-*\u2022]/m.test(last) && last.length <= 200;
+  const body = questionLast ? [...paragraphs.slice(0, -1), bullets, last].join("\n\n") : [before, bullets].filter(Boolean).join("\n\n");
+  result.reply = `${body}\n\n${text.slice(line.index)}`;
+  result.added = picks.map((p) => p.handle);
+  return result;
+}
+
 // The store pages a reply may name. "has" is any address that already counts as that link.
 const STORE = "https://newenglandsupplyhouse.com";
 const STORE_PAGES = [
@@ -291,6 +346,7 @@ export function linkStorePages(reply) {
 export const ONE_TAP_NOTE =
   "LINKS: anything you show or mention must be one tap away, right where you mention it. Give every product you name its own link from the search results, in the same bullet or sentence. " +
   "Never write \"Product page:\" without the address after it, and never offer to send a link or a page later; give it now. " +
+  "A part you offer as a choice is a link too: when the Options line names parts (or projector models whose lamp is in the results), list each one above it as its own bullet with its name, price and link, so the customer can open it or buy it without answering. " +
   "When you mention one of our policies or pages, link it there: " + STORE_PAGES.map((p) => `${p.name} ${p.url}`).join("; ") + ". Mention one only when the customer's question calls for it. " +
   "If the customer asks about returns, refunds, shipping or local pickup, give that policy's link (pickup is in the shipping policy) and do not state terms you were not given.";
 
