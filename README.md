@@ -101,9 +101,6 @@ More detail is in `SHOPIFY_TOKEN_SETUP.md`.
 
 ## OpenAI docs used
 
-- File search guide: https://platform.openai.com/docs/guides/tools-file-search/
-- Tools guide: https://platform.openai.com/docs/guides/tools/file-search
-- Retrieval guide: https://platform.openai.com/docs/guides/retrieval
 - Shopify Storefront API reference: https://shopify.dev/docs/api/storefront/2025-01
 - Shopify products query docs: https://shopify.dev/docs/api/storefront/2024-07/queries/products
 - Shopify authentication docs: https://shopify.dev/docs/api/usage/authentication

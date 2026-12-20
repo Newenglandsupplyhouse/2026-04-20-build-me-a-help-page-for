@@ -8,7 +8,7 @@ This is a Shopify help/chat page that:
 - can hide the Chatbase desktop recent-chats sidebar through injected overrides
 - sends custom chat requests to OpenAI through `/api/chat`
 - uses OpenAI Responses API
-- searches an OpenAI vector store with `file_search`
+- finds manuals in its own library (`manuals.mjs`), kept on the finder's own server
 - optionally uses `web_search`
 - can also pull live Shopify product data through the Storefront API
 
@@ -91,7 +91,6 @@ as the Shopify `Chatbase proxy URL`
 
 - `OPENAI_API_KEY`
 - `OPENAI_MODEL`
-- `OPENAI_VECTOR_STORE_ID`
 - `ENABLE_WEB_SEARCH`
 - `SHOPIFY_STORE_DOMAIN`
 - `SHOPIFY_STOREFRONT_ACCESS_TOKEN`
