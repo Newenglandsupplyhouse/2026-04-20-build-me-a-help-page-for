@@ -26,6 +26,7 @@ import { openaiModel } from "./openai-model.mjs";
 import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
+import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -913,78 +914,12 @@ function extractResponseText(payload) {
   return parts.join("\n\n").trim();
 }
 
-// Minimum file_search relevance score for a document to be shown (loose floor;
-// the token gate below does the real relevance work). Tunable via env.
+// Which manuals match a request, and whether a document really names the customer's product,
+// are decided in manuals.mjs (the finder's own library).
+
+// The floor for the OLD library's relevance scores. Used only until the finder's own library
+// has been filled (see findManuals).
 const DOC_SCORE_MIN = Number(process.env.DOC_SCORE_MIN) || 0.4;
-
-// Words that describe the ASK ("send me the spec sheet") rather than the product.
-// A doc must match on a product/brand/model token, never on these — otherwise a
-// thermostat "spec sheet" answers a request for a Reznor "spec sheet".
-const DOC_REQUEST_WORDS = new Set([
-  "manual", "manuals", "document", "documents", "documentation", "pdf", "pdfs",
-  "datasheet", "datasheets", "data", "sheet", "sheets", "spec", "specs",
-  "specification", "specifications", "submittal", "submittals", "instruction",
-  "instructions", "install", "installation", "wiring", "diagram", "diagrams",
-  "troubleshooting", "guide", "guides", "brochure", "catalog", "cut", "cutsheet",
-  "schematic", "schematics", "drawing", "drawings", "literature"
-]);
-const DOC_STOPWORDS = new Set([
-  "the", "for", "and", "you", "your", "have", "has", "had", "get", "got", "can",
-  "could", "would", "will", "with", "from", "that", "this", "does", "did", "need",
-  "want", "send", "give", "show", "find", "looking", "look", "about", "any",
-  "some", "please", "hello", "there", "what", "which", "where", "when", "how",
-  "are", "was", "were", "been", "being", "into", "onto", "its", "our", "their",
-  "them", "they", "his", "her", "one", "unit", "part", "parts", "number", "model"
-]);
-
-// Pull the meaningful product/brand/model tokens out of a customer message —
-// long words plus model codes like "UDX-200" (normalized to "udx200"). Used to
-// require that a returned document actually references what the customer named.
-function significantQueryTokens(query) {
-  const text = String(query || "").toLowerCase();
-  const tokens = new Set();
-  for (const raw of text.split(/[^a-z0-9]+/)) {
-    if (!raw || DOC_STOPWORDS.has(raw) || DOC_REQUEST_WORDS.has(raw)) continue;
-    // Keep real words (4+ chars) or anything mixing letters and digits.
-    if (raw.length >= 4 || /[a-z]/.test(raw) && /\d/.test(raw)) tokens.add(raw);
-  }
-  // Also capture separated model numbers ("udx 200" / "udx-200" -> "udx200").
-  for (const m of text.matchAll(/[a-z]{2,}[-\s]?\d{2,}[a-z0-9]*|\d{2,}[-\s]?[a-z]{2,}/g)) {
-    tokens.add(m[0].replace(/[-\s]+/g, ""));
-  }
-  return [...tokens];
-}
-
-// Generic HVAC/plumbing category words. These describe WHAT a part is, not WHICH
-// product — so on their own they must not qualify a different brand's document
-// ("air handler" shouldn't pull a Honeywell doc for a Nordyne request). A brand
-// or model token, when present, always wins over these.
-const GENERIC_TERMS = new Set([
-  "motor", "blower", "fan", "pump", "valve", "handler", "furnace", "boiler",
-  "heater", "water", "air", "coil", "filter", "thermostat", "aquastat", "relay",
-  "transformer", "capacitor", "igniter", "ignitor", "sensor", "control",
-  "controls", "board", "kit", "gas", "oil", "heat", "cool", "cooling", "heating",
-  "burner", "nozzle", "gasket", "bearing", "belt", "pulley", "damper", "actuator",
-  "zone", "switch", "limit", "pressure", "flame", "spark", "electrode", "element",
-  "anode", "thermocouple", "thermopile", "condenser", "evaporator", "compressor",
-  "refrigerant", "duct", "ductwork", "vent", "flue", "draft", "inducer", "exhaust",
-  "intake", "wheel", "housing", "mount", "bracket", "panel", "cover", "door",
-  "plumbing", "radiator", "baseboard", "register", "grille", "diffuser", "handling"
-]);
-
-// Does this document actually reference the product the customer named? Checked
-// against the filename (brand-coded, e.g. REZNORINST / HNYWLLINST) and the text
-// snippet. When the customer named a brand/model (a non-generic token), require a
-// match on THAT — a generic category word alone won't pass a cross-brand doc. If
-// only generic terms were given (no brand), fall back to matching any of them.
-function documentMatchesQuery(doc, tokens) {
-  if (!tokens.length) return true;
-  const hay = `${doc.filename || ""} ${doc.snippet || ""}`.toLowerCase();
-  const squished = hay.replace(/[^a-z0-9]+/g, "");
-  const has = (t) => hay.includes(t) || squished.includes(t);
-  const strong = tokens.filter((t) => !GENERIC_TERMS.has(t));
-  return (strong.length ? strong : tokens).some(has);
-}
 
 function extractFileSearchDocuments(payload) {
   const documents = [];
@@ -1012,6 +947,8 @@ function extractFileSearchDocuments(payload) {
     ));
 }
 
+const CLOSEST_DOCUMENTS_NOTE = "I'm not finding a document on file that matches that exact model. The closest ones on file are below.";
+
 function formatDocumentList(documents) {
   if (!documents.length) {
     return "";
@@ -1029,9 +966,8 @@ function isDocumentRequest(conversation) {
   return /manual|manuals|document|documents|pdf|pdfs|datasheet|data sheet|spec|specs|submittal|instruction|instructions|wiring|troubleshooting/i.test(latestUserMessage);
 }
 
-// The manual library is searched directly (no model call), so it keeps working whichever
-// engine answers and whatever OpenAI's credit balance is. Relevance is still decided in code
-// (DOC_SCORE_MIN and documentMatchesQuery).
+// The OLD manual library (an OpenAI vector store). Used only until the finder's own library
+// has been filled.
 async function searchDocumentsForQuery(query, vectorStoreId, apiKey) {
   if (!query || !vectorStoreId || !apiKey) {
     return [];
@@ -1066,6 +1002,23 @@ async function searchDocumentsForQuery(query, vectorStoreId, apiKey) {
       }))
     }]
   });
+}
+
+// The address customers reach this server at, for links to files it serves itself.
+const PUBLIC_ORIGIN = (process.env.RENDER_EXTERNAL_URL || `http://localhost:${Number(process.env.PORT || 3000)}`).replace(/\/+$/, "");
+
+// The manuals that match a customer's message, from the finder's own library (manuals.mjs).
+// Until that library has been filled, the old OpenAI library answers, so there is no gap.
+async function findManuals(query) {
+  const library = await openManuals();
+  if (library && library.count() > 0) {
+    return library.search(query).map((doc) => ({
+      ...doc,
+      url: doc.url.startsWith("/") ? `${PUBLIC_ORIGIN}${doc.url}` : doc.url
+    }));
+  }
+  const old = await searchDocumentsForQuery(query, process.env.OPENAI_VECTOR_STORE_ID, process.env.OPENAI_API_KEY);
+  return old.filter((doc) => (doc.score || 0) >= DOC_SCORE_MIN);
 }
 
 // What the catalog search runs on: the latest message, or on a photo turn what was typed
@@ -2545,7 +2498,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   // parts queries, and its prose about which docs exist fought the code's gate —
   // producing replies that claimed to have (or not have) a manual that didn't
   // match what was actually attached. Documents are now handled in exactly one
-  // place: the handler runs a gated library search (searchDocumentsForQuery) only
+  // place: the handler runs a gated library search (findManuals) only
   // when the customer explicitly asks, and appends the matches. The model just
   // finds the part. (vectorStoreId is still used by that handler-side search.)
 
@@ -3031,12 +2984,16 @@ async function listKbFiles() {
 }
 
 async function readJsonBody(request, maxBytes = 80 * 1048576) {
-  let raw = "";
+  // The pieces are joined as bytes and decoded once. Decoding piece by piece garbled any
+  // character (a degree sign, a dash) whose bytes fell on both sides of a piece boundary.
+  const chunks = [];
+  let size = 0;
   for await (const chunk of request) {
-    raw += chunk;
-    if (raw.length > maxBytes) throw new Error("Request body too large.");
+    size += chunk.length;
+    if (size > maxBytes) throw new Error("Request body too large.");
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
   }
-  return JSON.parse(raw || "{}");
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
 // /api/pdp-stock-check and /api/pdp-stock-alert. Data only; the wording is the theme's.
@@ -3212,6 +3169,24 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  // A manual uploaded in /admin without a link of its own is opened from here.
+  if (request.method === "GET" && requestUrl.pathname.startsWith(`${MANUAL_FILE_PATH}/`)) {
+    const id = requestUrl.pathname.slice(MANUAL_FILE_PATH.length + 1).split("/")[0];
+    const stored = /^[\w-]+$/.test(id) ? (await openManuals())?.storedFile(id) : null;
+    if (!stored) {
+      sendJson(response, 404, { error: "Document not found." }, origin);
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": stored.type,
+      "Content-Disposition": `inline; filename="${stored.filename.replace(/[^\w. -]+/g, "_")}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=3600"
+    });
+    response.end(await readFile(stored.file));
+    return;
+  }
+
   // ---------- Admin panel (HTTP Basic; see adminAuthed) ----------
   if (requestUrl.pathname === "/admin" || requestUrl.pathname.startsWith("/admin/")) {
     // The Claude Tools launcher (/admin/tools) also accepts a URL token (?k=TOOLS_TOKEN) so it
@@ -3359,7 +3334,8 @@ const server = createServer(async (request, response) => {
 
     if (requestUrl.pathname === "/admin/api/kb" && request.method === "GET") {
       try {
-        sendJson(response, 200, await listKbFiles(), origin);
+        const library = await openManuals();
+        sendJson(response, 200, library && library.count() > 0 ? library.list() : await listKbFiles(), origin);
       } catch (error) {
         sendJson(response, 500, { error: error.message }, origin);
       }
@@ -3368,22 +3344,56 @@ const server = createServer(async (request, response) => {
 
     if (requestUrl.pathname === "/admin/api/kb" && request.method === "POST") {
       try {
-        const { filename, base64 } = await readJsonBody(request);
+        const { filename, base64, url } = await readJsonBody(request);
         if (!filename || !base64) throw new Error("filename and base64 are required.");
+        const link = String(url || "").trim();
+        if (link && !/^https:\/\/\S+$/i.test(link)) throw new Error("The link must start with https://");
+        const library = await openManuals();
+        if (!library) throw new Error("The manual library could not be opened on this server.");
         const bytes = Buffer.from(base64, "base64");
-        const form = new FormData();
-        form.append("purpose", "assistants");
-        form.append("file", new Blob([bytes]), filename);
-        const uploaded = await openAiAdmin("/v1/files", { method: "POST", body: form });
-        await openAiAdmin(`/v1/vector_stores/${process.env.OPENAI_VECTOR_STORE_ID}/files`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ file_id: uploaded.id })
-        });
-        sendJson(response, 200, { ok: true, fileId: uploaded.id }, origin);
+        const text = await readUploadText(filename, bytes);
+        const fileId = library.addUpload({ filename: path.basename(String(filename)), url: link, bytes, text });
+        sendJson(response, 200, { ok: true, fileId }, origin);
       } catch (error) {
         sendJson(response, 500, { error: error.message }, origin);
       }
+      return;
+    }
+
+    // Many manuals at once, each with its text already read: { docs: [{ id, filename, url, bytes, text }] }.
+    // This is how the library was filled from the old one, and how any later bulk load goes in.
+    if (requestUrl.pathname === "/admin/api/kb/import" && request.method === "POST") {
+      try {
+        const { docs } = await readJsonBody(request);
+        if (!Array.isArray(docs) || !docs.length || docs.length > 500) throw new Error("docs must be a list of 1 to 500 manuals.");
+        const library = await openManuals();
+        if (!library) throw new Error("The manual library could not be opened on this server.");
+        const ids = library.addMany(docs.map((doc) => ({
+          id: /^[\w-]{3,80}$/.test(String(doc.id || "")) ? String(doc.id) : "",
+          filename: path.basename(String(doc.filename || "")),
+          url: /^https?:\/\/\S+$/i.test(String(doc.url || "")) ? String(doc.url) : "",
+          bytes: doc.bytes,
+          text: doc.text,
+          addedAt: doc.addedAt
+        })));
+        sendJson(response, 200, { ok: true, added: ids.length, ...library.stats() }, origin);
+      } catch (error) {
+        sendJson(response, 500, { error: error.message }, origin);
+      }
+      return;
+    }
+
+    if (requestUrl.pathname === "/admin/api/kb/stats" && request.method === "GET") {
+      const library = await openManuals();
+      sendJson(response, library ? 200 : 500, library ? library.stats() : { error: "The manual library could not be opened on this server." }, origin);
+      return;
+    }
+
+    // Try a search the way the finder runs it, and see what a customer would be shown.
+    if (requestUrl.pathname === "/admin/api/kb/search" && request.method === "GET") {
+      const q = requestUrl.searchParams.get("q") || "";
+      const found = (await findManuals(q)).filter((doc) => documentMatchesQuery(doc, significantQueryTokens(q)));
+      sendJson(response, 200, { documents: found.slice(0, 8).map(({ fileId, filename, url, score, snippet }) => ({ fileId, filename, url, score, snippet })) }, origin);
       return;
     }
 
@@ -3391,8 +3401,9 @@ const server = createServer(async (request, response) => {
     if (kbDelete && request.method === "DELETE") {
       try {
         const fileId = kbDelete[1];
-        await openAiAdmin(`/v1/vector_stores/${process.env.OPENAI_VECTOR_STORE_ID}/files/${fileId}`, { method: "DELETE" });
-        try { await openAiAdmin(`/v1/files/${fileId}`, { method: "DELETE" }); } catch { /* already detached */ }
+        const library = await openManuals();
+        if (!library) throw new Error("The manual library could not be opened on this server.");
+        library.remove(fileId);
         sendJson(response, 200, { ok: true }, origin);
       } catch (error) {
         sendJson(response, 500, { error: error.message }, origin);
@@ -3506,11 +3517,7 @@ const server = createServer(async (request, response) => {
       // main call instead of stacking a second round-trip on top of it, which is what
       // made document requests roughly twice as slow as ordinary part lookups.
       const documentsPromise = wantsDocuments
-        ? searchDocumentsForQuery(
-            docQuery,
-            process.env.OPENAI_VECTOR_STORE_ID,
-            process.env.OPENAI_API_KEY
-          ).catch(() => [])
+        ? findManuals(docQuery).catch(() => [])
         : Promise.resolve([]);
 
       // Nothing is written to the socket until the headers below, so rate-limit and
@@ -3563,7 +3570,6 @@ const server = createServer(async (request, response) => {
 
       const shownDocuments = wantsDocuments
         ? (await documentsPromise)
-            .filter((doc) => (doc.score || 0) >= DOC_SCORE_MIN)
             .filter((doc) => documentMatchesQuery(doc, significantQueryTokens(docQuery)))
             .slice(0, 3)
         : [];
@@ -3580,7 +3586,10 @@ const server = createServer(async (request, response) => {
       // "what's the model number?" ask stands on its own.
       let finalReply = base;
       if (wantsDocuments && shownDocuments.length) {
-        finalReply = `${base}\n\n${formatDocumentList(shownDocuments)}`.trim();
+        // The customer gave a model and no document on file carries it: the ones listed only
+        // share its brand. Say so, so they are not taken for that model's own manual.
+        const closestOnly = shownDocuments.every((doc) => doc.exact === false);
+        finalReply = `${base}\n\n${closestOnly ? `${CLOSEST_DOCUMENTS_NOTE}\n\n` : ""}${formatDocumentList(shownDocuments)}`.trim();
       } else if (wantsDocuments && namedSpecificModel) {
         finalReply = `${base}\n\nI'm not finding a document on file that matches that exact model — double-check the model number and I'll take another look.`.trim();
       }
