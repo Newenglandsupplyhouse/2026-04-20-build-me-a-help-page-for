@@ -107,14 +107,14 @@ const HOLD_CHARS = 160;
 // search, runTool(name, input) runs it here and the answer carries on with the results. Searches
 // asked for in one step run together. After maxToolRounds steps, a further ask is told to answer
 // from what it has, so a reply always comes.
-export async function claudeAnswer({ instructions, notes = [], messages, effort = "low", webSearch = false, model, onDelta = null, signal, tools: clientTools = [], runTool = null, maxToolRounds = 2 } = {}) {
+export async function claudeAnswer({ instructions, notes = [], messages, effort = "low", webSearch = false, webMaxUses = 3, model, onDelta = null, onStatus = null, signal, tools: clientTools = [], runTool = null, maxToolRounds = 2 } = {}) {
   if (!messages?.length) throw new Error("Nothing to answer.");
   const system = [
     { type: "text", text: String(instructions || ""), cache_control: { type: "ephemeral" } },
     ...notes.filter(Boolean).map((text) => ({ type: "text", text: String(text) }))
   ].filter((b) => b.text);
   const tools = [
-    ...(webSearch ? [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }] : []),
+    ...(webSearch ? [{ type: "web_search_20260318", name: "web_search", max_uses: webMaxUses }] : []),
     ...(runTool ? clientTools : [])
   ];
   const params = {
@@ -132,8 +132,10 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
   const used = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, searches: 0, catalog: 0 };
   // Before a search Claude sometimes writes a line about it ("Searching for exact number
   // variants."), which is not for the customer. With searching on, each step's first words are
-  // held back until there are HOLD_CHARS of them or the step ends: a step that ends in a search
-  // loses its held words, and any other step shows them and streams on as usual.
+  // held back until there are HOLD_CHARS of them or the step ends. Held words are dropped when a
+  // lookup starts after them (a catalog search, a listing read or a web lookup); otherwise they
+  // are shown and the step streams on as usual. onStatus(toolName) says a lookup has started, so
+  // the page can tell the customer what the wait is for.
   const holding = Boolean(runTool);
   let streamed = false;
   // The step before this one ended in a search, so this step's words start a new paragraph
@@ -143,6 +145,7 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
   for (let round = 0; round < 4 + maxToolRounds; round += 1) {
     const stream = claudeClient().beta.messages.stream(params, { signal });
     let held = "";
+    let stepText = "";
     let shown = !holding;
     const show = (words, first) => {
       if (!onDelta || !words) return;
@@ -150,7 +153,21 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
       streamed = true;
       onDelta(words);
     };
-    stream.on("text", (delta) => {
+    stream.on("streamEvent", (event) => {
+      if (event.type === "content_block_start") {
+        const block = event.content_block || {};
+        if (block.type === "server_tool_use" || block.type === "tool_use") {
+          if (!shown) {
+            held = "";
+            stepText = "";
+          }
+          if (onStatus) onStatus(block.name || "");
+        }
+        return;
+      }
+      if (event.type !== "content_block_delta" || event.delta?.type !== "text_delta") return;
+      const delta = event.delta.text || "";
+      stepText += delta;
       if (shown) return show(delta, false);
       held += delta;
       if (held.length >= HOLD_CHARS) {
@@ -165,7 +182,7 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
       show(held, true);
     }
     // What the customer saw is what is saved: a held line before a search is dropped from both.
-    const said = shown ? textOf(message) : "";
+    const said = shown ? stepText : "";
     if (said) text = afterSearch && text.trim() && said.trim() ? `${text}\n\n${said}` : text + said;
     afterSearch = toSearch;
     usedWebSearch ||= searched(message);

@@ -553,6 +553,22 @@
         return wrap;
       }
 
+      // What the wait is for, beside the typing dots ("Searching the catalog…"). The finder
+      // sends one each time it starts a lookup of its own, before the reply begins.
+      function setTypingNote(wrap, note) {
+        const holder = wrap && wrap.querySelector(".bubble");
+        if (!holder) return;
+        let el = holder.querySelector(".stream-note");
+        if (!el) {
+          holder.appendChild(document.createTextNode(" "));
+          el = document.createElement("span");
+          el.className = "stream-note";
+          holder.appendChild(el);
+        }
+        el.textContent = note;
+        scrollToBottom();
+      }
+
       // ---- "Check real-time stock" -------------------------------------
       // The server offers this under a reply that links in-stock products. Nothing is
       // checked until the customer taps it; the answer is written by the server.
@@ -1110,6 +1126,8 @@
                 // Deltas land far faster than anyone reads; repainting on a short
                 // timer keeps the text flowing without re-rendering per token.
                 if (!repaint) repaint = setTimeout(paint, 60);
+              } else if (name === "status" && data && typeof data.text === "string") {
+                if (!bubble) setTypingNote(typingEl, data.text.slice(0, 80));
               } else if (name === "done" && data) {
                 finalReply = data.reply || "";
                 stockOffer = data.stockCheck || null;
