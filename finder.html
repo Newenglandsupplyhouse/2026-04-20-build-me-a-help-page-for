@@ -128,6 +128,39 @@
     .bubble a.buy:hover { background: #3d68f0; }
     .bubble a.buy:active { transform: translateY(1px); }
 
+    /* The whole listing under a reply that is the customer's exact part (product-card.mjs) */
+    .product-card {
+      margin: -6px 0 16px; border: 1px solid var(--border); border-radius: var(--radius);
+      background: var(--panel); overflow: hidden;
+    }
+    .product-card__photos { display: flex; gap: 8px; overflow-x: auto; padding: 12px 12px 0; scroll-snap-type: x mandatory; }
+    .product-card__photos img {
+      flex: 0 0 auto; height: 220px; max-width: 86%; width: auto; object-fit: contain;
+      background: #fff; border-radius: 10px; scroll-snap-align: start;
+    }
+    .product-card__photos img:only-child { margin: 0 auto; }
+    .product-card__body { padding: 14px 16px 16px; }
+    .product-card__title { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 6px; }
+    .product-card__price { font-size: 20px; font-weight: 700; }
+    .product-card__price s { color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 8px; }
+    .product-card__meta { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin-top: 4px; }
+    .product-card__meta b { color: #5fd38d; font-weight: 600; }
+    .product-card a.product-card__buy {
+      display: block; margin-top: 12px; padding: 12px 16px; border-radius: 12px; text-align: center;
+      background: var(--accent); color: #fff; font-size: 15.5px; font-weight: 650; text-decoration: none;
+    }
+    .product-card a.product-card__buy:hover { background: #3d68f0; }
+    .product-card a.product-card__buy:active { transform: translateY(1px); }
+    .product-card__desc { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 14px; line-height: 1.6; }
+    .product-card__desc p { margin: 0 0 9px; }
+    .product-card__desc ul, .product-card__desc ol { margin: 0 0 9px; padding-left: 20px; }
+    .product-card__desc h2, .product-card__desc h3, .product-card__desc h4, .product-card__desc h5, .product-card__desc h6 { font-size: 14.5px; margin: 12px 0 6px; }
+    .product-card__desc table { border-collapse: collapse; width: 100%; margin: 0 0 9px; font-size: 13px; }
+    .product-card__desc td, .product-card__desc th { border: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+    .product-card__refs { margin-top: 10px; color: var(--muted); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+    .product-card__more { margin-top: 12px; font-size: 13px; }
+    .product-card__more a { color: #8fb0ff; text-decoration: none; border-bottom: 1px solid #8fb0ff55; }
+
     /* "Check real-time stock" — offered under replies that link an in-stock product */
     .stock-offer { margin: -6px 0 16px; }
     .stock-offer button {
@@ -449,6 +482,50 @@
           });
           link.insertAdjacentElement("afterend", btn);
         }
+      }
+
+      // ---- the listing, in the chat ------------------------------------------
+      // When the reply is the customer's exact part, the server sends the listing itself
+      // (product-card.mjs): photos, price, the description and "Add to cart", so the customer
+      // can read it and put it in the cart without opening the product page. The server has
+      // already made the description safe to show; photos are Shopify's own files only.
+      function logBuyTap(handle) {
+        fetch("/api/buy-tap?tool=" + encodeURIComponent(finderTool), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handle, sessionId, tool: finderTool }),
+          keepalive: true
+        }).catch(() => {});
+      }
+      function offerCard(bubble, card) {
+        if (!bubble || !card || !card.handle || !CART_ADD.test(card.cart || "")) return;
+        const msg = bubble.closest(".msg");
+        if (!msg) return;
+        const wrap = document.createElement("div");
+        wrap.className = "product-card";
+        const photos = (Array.isArray(card.images) ? card.images : [])
+          .filter((i) => i && /^https:\/\/cdn\.shopify\.com\//.test(i.url || ""));
+        const refs = Array.isArray(card.crossRefs) ? card.crossRefs.filter((r) => typeof r === "string") : [];
+        const page = tagStoreLink(escapeHtml(String(card.url || "")));
+        wrap.innerHTML =
+          (photos.length ? `<div class="product-card__photos">${photos.map((i) =>
+            `<img src="${escapeHtml(i.url)}" alt="${escapeHtml(String(i.alt || card.title || ""))}" loading="lazy">`).join("")}</div>` : "")
+          + `<div class="product-card__body">`
+          + `<h3 class="product-card__title">${escapeHtml(String(card.title || ""))}</h3>`
+          + `<div class="product-card__price">${escapeHtml(String(card.price || ""))}${card.was ? `<s>${escapeHtml(String(card.was))}</s>` : ""}</div>`
+          + `<div class="product-card__meta"><b>In stock</b>${card.sku ? ` · SKU ${escapeHtml(String(card.sku))}` : ""}${card.type ? ` · ${escapeHtml(String(card.type))}` : ""}</div>`
+          + `<a class="product-card__buy" target="_blank" rel="noopener">Add to cart</a>`
+          + (card.descriptionHtml ? `<div class="product-card__desc">${card.descriptionHtml}</div>` : "")
+          + (refs.length ? `<div class="product-card__refs">Also listed under: ${refs.join(", ")}</div>` : "")
+          + `<div class="product-card__more"><a href="${page}" target="_blank" rel="noopener">Open the full product page</a></div>`
+          + `</div>`;
+        const buy = wrap.querySelector(".product-card__buy");
+        buy.href = card.cart;
+        buy.setAttribute("aria-label", "Add to cart: " + (card.title || card.handle));
+        buy.addEventListener("click", () => logBuyTap(card.handle));
+        msg.insertAdjacentElement("afterend", wrap);
+        // The card is tall: leave the reply at the top of the screen, not the card's last line.
+        setTimeout(() => { msg.scrollIntoView({ block: "start" }); }, 150);
       }
 
       // ---- tap-to-answer -------------------------------------------------
@@ -1087,6 +1164,7 @@
             const replyBubble = addMessage("assistant", renderReply(reply));
             conversation.push({ role: "assistant", content: reply });
             offerBuy(replyBubble, data.buy);
+            offerCard(replyBubble, data.card);
             offerOptions(replyBubble, splitOptions(reply).options);
             offerGuides(replyBubble, data.guides);
             if (data.guideGap) offerAnswerEmail(replyBubble);
@@ -1101,6 +1179,7 @@
           let finalReply = "";
           let stockOffer = null;
           let buyItems = null;
+          let cardOffer = null;
           let photoOffer = null;
           let guidesOffer = null;
           let gapOffer = false;
@@ -1132,6 +1211,7 @@
                 finalReply = data.reply || "";
                 stockOffer = data.stockCheck || null;
                 buyItems = data.buy || null;
+                cardOffer = data.card || null;
                 photoOffer = data.photoOffer || null;
                 guidesOffer = data.guides || null;
                 gapOffer = Boolean(data.guideGap);
@@ -1159,6 +1239,7 @@
             scrollToBottom();
             conversation.push({ role: "assistant", content: answer });
             if (finalReply) offerBuy(bubble, buyItems);
+            if (finalReply) offerCard(bubble, cardOffer);
             if (finalReply) offerOptions(bubble, splitOptions(answer).options);
             if (finalReply) offerGuides(bubble, guidesOffer);
             if (finalReply && gapOffer) offerAnswerEmail(bubble);

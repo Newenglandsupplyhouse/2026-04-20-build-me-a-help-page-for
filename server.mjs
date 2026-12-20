@@ -15,6 +15,7 @@ import {
   workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary, withoutPhotoButton
 } from "./photo-request.mjs";
 import { buyOffer, buyTapTitle, buyButtonOn, buyTools } from "./buy-button.mjs";
+import { productCardOffer } from "./product-card.mjs";
 import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
@@ -3526,9 +3527,12 @@ const server = createServer(async (request, response) => {
       // "Add to cart" beside each in-stock part the reply links (buy-button.mjs), looked up
       // alongside the stock button so it adds no wait.
       const buyLookup = buyOffer(conversation, finalReply, tool).catch(() => null);
+      // The whole listing in the chat when the reply is the customer's exact part (product-card.mjs).
+      const cardLookup = productCardOffer(conversation, finalReply, tool).catch(() => null);
       const stockCheck = tool === "help" ? null : await stockCheckOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
       const buy = await buyLookup;
+      const card = await cardLookup;
       // "Show product photos" button: only when the customer asked to see a part (photo-request.mjs).
       const photos = tool === "lamp" || tool === "help" ? null : await photoOffer(conversation, finalReply, getLatestUserMessage(conversation))
         .catch(() => null);
@@ -3541,6 +3545,7 @@ const server = createServer(async (request, response) => {
         documents: shownDocuments,
         ...(stockCheck ? { stockCheck } : {}),
         ...(buy ? { buy } : {}),
+        ...(card ? { card } : {}),
         ...(photos ? { photoOffer: photos } : {}),
         ...(guides?.items?.length ? { guides: { items: guides.items } } : {}),
         // A problem question with no guide: the page offers to email an answer (see /api/guide-notify).
