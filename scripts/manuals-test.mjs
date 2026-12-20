@@ -76,6 +76,11 @@ const shown = (query) => library.search(query)
 {
   const found = names("Reznor XYZ-999 manual");
   assert.ok(found.length && found.every((name) => name.startsWith("REZNOR")));
+  // A manual with no link is never shown: there would be nothing for the customer to open.
+  library.add({ id: "file-nolink", filename: "REZNORINST00999.pdf", url: "", bytes: 1000, text: `Reznor XYZ-999 unit heater installation manual. ${filler}` });
+  assert.ok(!names("Reznor XYZ-999 manual").includes("REZNORINST00999.pdf"));
+  assert.ok(library.list().files.some((file) => file.filename === "REZNORINST00999.pdf" && !file.url));
+  library.remove("file-nolink");
   // ...and those are marked as the closest we have, not as that model's manual.
   assert.ok(library.search("Reznor XYZ-999 manual").every((doc) => doc.exact === false));
   assert.ok(library.search("Reznor UDAP-75 manual").every((doc) => doc.exact === true));
