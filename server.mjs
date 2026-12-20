@@ -877,9 +877,6 @@ function summarizeTools(output = []) {
   const used = [];
 
   for (const item of output) {
-    if (item.type === "file_search_call") {
-      used.push("vector store");
-    }
     if (item.type === "web_search_call") {
       used.push("web search");
     }
@@ -917,36 +914,6 @@ function extractResponseText(payload) {
 // Which manuals match a request, and whether a document really names the customer's product,
 // are decided in manuals.mjs (the finder's own library).
 
-// The floor for the OLD library's relevance scores. Used only until the finder's own library
-// has been filled (see findManuals).
-const DOC_SCORE_MIN = Number(process.env.DOC_SCORE_MIN) || 0.4;
-
-function extractFileSearchDocuments(payload) {
-  const documents = [];
-
-  for (const item of payload?.output || []) {
-    if (item.type !== "file_search_call" || !Array.isArray(item.results)) {
-      continue;
-    }
-
-    for (const result of item.results) {
-      documents.push({
-        fileId: result.file_id || "",
-        filename: result.filename || "Document",
-        url: result.attributes?.source_url || "",
-        score: result.score || 0,
-        snippet: (result.text || "").slice(0, 280).trim()
-      });
-    }
-  }
-
-  return documents
-    .filter((document) => document.url || document.fileId)
-    .filter((document, index, array) => (
-      array.findIndex((other) => other.fileId === document.fileId || (other.url && other.url === document.url)) === index
-    ));
-}
-
 const CLOSEST_DOCUMENTS_NOTE = "I'm not finding a document on file that matches that exact model. The closest ones on file are below.";
 
 function formatDocumentList(documents) {
@@ -966,59 +933,18 @@ function isDocumentRequest(conversation) {
   return /manual|manuals|document|documents|pdf|pdfs|datasheet|data sheet|spec|specs|submittal|instruction|instructions|wiring|troubleshooting/i.test(latestUserMessage);
 }
 
-// The OLD manual library (an OpenAI vector store). Used only until the finder's own library
-// has been filled.
-async function searchDocumentsForQuery(query, vectorStoreId, apiKey) {
-  if (!query || !vectorStoreId || !apiKey) {
-    return [];
-  }
-
-  const response = await fetch(`https://api.openai.com/v1/vector_stores/${vectorStoreId}/search`, {
-    method: "POST",
-    signal: AbortSignal.timeout(20000),
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ query: String(query).slice(0, 500), max_num_results: 8 })
-  });
-
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload) {
-    console.error(`manual search failed: ${payload?.error?.message || response.status}`);
-    return [];
-  }
-
-  // Same shape the file_search tool returned, so extractFileSearchDocuments reads it unchanged.
-  return extractFileSearchDocuments({
-    output: [{
-      type: "file_search_call",
-      results: (payload.data || []).map((r) => ({
-        file_id: r.file_id,
-        filename: r.filename,
-        attributes: r.attributes,
-        score: r.score,
-        text: (r.content || []).map((c) => c.text || "").join(" ")
-      }))
-    }]
-  });
-}
-
 // The address customers reach this server at, for links to files it serves itself.
 const PUBLIC_ORIGIN = (process.env.RENDER_EXTERNAL_URL || `http://localhost:${Number(process.env.PORT || 3000)}`).replace(/\/+$/, "");
 
 // The manuals that match a customer's message, from the finder's own library (manuals.mjs).
-// Until that library has been filled, the old OpenAI library answers, so there is no gap.
+// No outside service is called.
 async function findManuals(query) {
   const library = await openManuals();
-  if (library && library.count() > 0) {
-    return library.search(query).map((doc) => ({
-      ...doc,
-      url: doc.url.startsWith("/") ? `${PUBLIC_ORIGIN}${doc.url}` : doc.url
-    }));
-  }
-  const old = await searchDocumentsForQuery(query, process.env.OPENAI_VECTOR_STORE_ID, process.env.OPENAI_API_KEY);
-  return old.filter((doc) => (doc.score || 0) >= DOC_SCORE_MIN);
+  if (!library) return [];
+  return library.search(query).map((doc) => ({
+    ...doc,
+    url: doc.url.startsWith("/") ? `${PUBLIC_ORIGIN}${doc.url}` : doc.url
+  }));
 }
 
 // What the catalog search runs on: the latest message, or on a photo turn what was typed
@@ -2488,7 +2414,6 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   const config = cfg || loadConfig();
   const model = openaiModel(config.model, process.env.OPENAI_MODEL);
   const reasoningEffort = resolveReasoningEffort(config);
-  const vectorStoreId = process.env.OPENAI_VECTOR_STORE_ID;
   const enableWebSearch = !!config.enableWebSearch;
 
   const tools = [];
@@ -2500,7 +2425,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   // match what was actually attached. Documents are now handled in exactly one
   // place: the handler runs a gated library search (findManuals) only
   // when the customer explicitly asks, and appends the matches. The model just
-  // finds the part. (vectorStoreId is still used by that handler-side search.)
+  // finds the part.
 
   if (enableWebSearch) {
     tools.push({
@@ -2630,7 +2555,6 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
         store: false,
         input: [...notes.map((text) => ({ role: "system", content: [{ type: "input_text", text }] })), ...input],
         tools,
-        include: ["file_search_call.results"],
         // Streaming changes WHEN the words arrive, not what they are: the completed
         // payload is reassembled below and every gate downstream still runs on it.
         ...(onDelta ? { stream: true } : {}),
@@ -2939,48 +2863,6 @@ function iwsAuthed(request, requestUrl) {
   for (const [jti, exp] of iwsSeenTokens) if (exp + IWS_CLOCK_SKEW_S < now) iwsSeenTokens.delete(jti);
   iwsSeenTokens.set(claims.jti, claims.exp);
   return true;
-}
-
-async function openAiAdmin(pathname, options = {}) {
-  const res = await fetch(`https://api.openai.com${pathname}`, {
-    ...options,
-    headers: {
-      "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`,
-      ...(options.headers || {})
-    }
-  });
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(payload?.error?.message || `OpenAI ${res.status}`);
-  return payload;
-}
-
-// List knowledge-base files. Membership comes from the vector store (paginated); names/sizes
-// come from ONE bulk /v1/files listing joined locally — avoids per-file lookups that trip
-// OpenAI rate limits on large stores.
-async function listKbFiles() {
-  const vsId = process.env.OPENAI_VECTOR_STORE_ID;
-  const entries = [];
-  let after = "";
-  let more = false;
-  for (let page = 0; page < 60; page++) {
-    const list = await openAiAdmin(`/v1/vector_stores/${vsId}/files?limit=100${after ? `&after=${after}` : ""}`);
-    const data = Array.isArray(list?.data) ? list.data : [];
-    entries.push(...data);
-    more = !!list?.has_more;
-    if (!more || !data.length) break;
-    after = data[data.length - 1].id;
-  }
-  const metaById = new Map();
-  const bulk = await openAiAdmin(`/v1/files?limit=10000`);
-  for (const f of (Array.isArray(bulk?.data) ? bulk.data : [])) {
-    metaById.set(f.id, { filename: f.filename || f.id, bytes: f.bytes || 0 });
-  }
-  const files = entries.map((e) => {
-    const meta = metaById.get(e.id) || { filename: e.id, bytes: e.usage_bytes || 0 };
-    return { id: e.id, filename: meta.filename, bytes: meta.bytes, status: e.status || "unknown" };
-  });
-  files.sort((a, b) => a.filename.localeCompare(b.filename));
-  return { files, totalBytes: files.reduce((n, f) => n + (f.bytes || 0), 0), hasMore: more };
 }
 
 async function readJsonBody(request, maxBytes = 80 * 1048576) {
@@ -3335,7 +3217,8 @@ const server = createServer(async (request, response) => {
     if (requestUrl.pathname === "/admin/api/kb" && request.method === "GET") {
       try {
         const library = await openManuals();
-        sendJson(response, 200, library && library.count() > 0 ? library.list() : await listKbFiles(), origin);
+        if (!library) throw new Error("The manual library could not be opened on this server.");
+        sendJson(response, 200, library.list(), origin);
       } catch (error) {
         sendJson(response, 500, { error: error.message }, origin);
       }
