@@ -18,6 +18,7 @@ import { buyOffer, buyTapTitle, buyButtonOn, buyTools } from "./buy-button.mjs";
 import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
+import { answerStyleNotes } from "./answer-style.mjs";
 import { gateProductLinks, linkNamedProducts, linkStorePages, ONE_TAP_NOTE, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
 import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
@@ -2606,7 +2607,9 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
 
   // Agent behavior is managed in /admin (persisted in finder-config.json); the default is
   // the Chatbase "Base Instructions" export adapted for these native tools.
-  const instructions = isHelp ? withTapToAnswer(config.instructions) : `${withTapToAnswer(config.instructions)}\n\n${ONE_TAP_NOTE}`;
+  const instructions = isHelp
+    ? withTapToAnswer(config.instructions)
+    : [withTapToAnswer(config.instructions), ONE_TAP_NOTE, ...answerStyleNotes(options.tool)].join("\n\n");
 
   const askClaude = async (emit) => {
     const { text, usedWebSearch } = await claudeAnswer({
