@@ -1326,8 +1326,37 @@
       // ?q=… is a question typed into the Parts Finder search box on the store's home page.
       // The storefront page passes it along once; ask it straight away so the customer
       // does not have to type it a second time. "Start over" reloads without it.
-      const startQuestion = (new URLSearchParams(location.search).get("q") || "").trim().slice(0, 300);
-      if (startQuestion) send(startQuestion);
+      const startParams = new URLSearchParams(location.search);
+      const startQuestion = (startParams.get("q") || "").trim().slice(0, 300);
+
+      // ?photos=1 means the customer also added photos in that home page box. The store page
+      // holds them and hands them over in a message once this page says it is ready; they go
+      // out with the question as if attached here. Only our own store pages may hand photos
+      // over, and only plain JPEG data (what the home page box makes) is taken. If nothing
+      // arrives in a few seconds the question is asked without them.
+      const STORE_PAGE = /^https:\/\/([a-z0-9-]+\.)?newenglandsupplyhouse\.com$|^https:\/\/hgwaiq-dh\.myshopify\.com$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+      const isHandedPhoto = (u) => typeof u === "string" && u.length < 3000000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(u);
+      if (startParams.get("photos") === "1" && window.parent !== window && finderTool !== "help") {
+        let started = false;
+        const start = (images) => {
+          if (started) return;
+          started = true;
+          window.removeEventListener("message", onPhotos);
+          pendingImages = images;
+          if (startQuestion || images.length) send(startQuestion);
+        };
+        const onPhotos = (event) => {
+          if (event.source !== window.parent || !STORE_PAGE.test(event.origin)) return;
+          const data = event.data;
+          if (!data || data.type !== "nesh-finder-photos" || !Array.isArray(data.images)) return;
+          start(data.images.filter(isHandedPhoto).slice(0, 3));
+        };
+        window.addEventListener("message", onPhotos);
+        window.parent.postMessage({ type: "nesh-finder-photos-ready" }, "*");
+        setTimeout(() => start([]), 4000);
+      } else if (startQuestion) {
+        send(startQuestion);
+      }
     })();
   </script>
 </body>
