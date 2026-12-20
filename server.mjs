@@ -3322,6 +3322,8 @@ const server = createServer(async (request, response) => {
     };
 
     let tool = "hvac";
+    // What the customer asked, kept so that an answer that fails can still be logged.
+    let asked = null;
     try {
       // The body carries the tool, but it is read after the rate-limit check below,
       // which needs a config first. Peek at the query string so /api/chat?tool=lamp
@@ -3354,6 +3356,7 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, { error: "Conversation is required." }, origin);
         return;
       }
+      asked = { conversation, sessionId: parsed.sessionId };
 
       // The body is authoritative for which tool is answering. When it disagrees with the
       // query string the rate-limit gate above ran against the wrong config, so re-check
@@ -3567,6 +3570,13 @@ const server = createServer(async (request, response) => {
         return;
       }
       console.error(`chat failed (${tool}): ${error.message}`);
+      // A failed answer is logged too (2026-12-20), so the CRM's email and alert for each
+      // finished chat show a customer who got an error. The "[Finder error]" label keeps the
+      // row out of the question counts, the gap report and the overnight auto-fix.
+      if (asked && !String(asked.sessionId || "").startsWith("TEST-")) {
+        logChatToCrm([{ role: "user", content: `[Finder error] ${getLatestUserMessage(asked.conversation)}` }],
+          `The finder could not answer: ${String(error.message || error).slice(0, 300)}`, "error", [], asked.sessionId, tool, null);
+      }
       if (sseOpen) {
         sse("error", { error: error.message });
         if (!response.writableEnded) response.end();
