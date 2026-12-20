@@ -144,6 +144,25 @@
       flex: 0 0 100%; width: 100%; height: 260px; object-fit: contain;
       background: #fff; scroll-snap-align: start; scroll-snap-stop: always;
     }
+    /* Arrows on the photo and small pictures under it: two ways to reach the other photos without swiping. */
+    .product-card__nav {
+      position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; padding: 0;
+      border: 0; border-radius: 50%; background: rgba(8, 8, 11, .72); color: #fff; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .product-card__nav:hover { background: rgba(8, 8, 11, .9); }
+    .product-card__nav[disabled] { opacity: .25; cursor: default; }
+    .product-card__nav--prev { left: 8px; }
+    .product-card__nav--next { right: 8px; }
+    .product-card__nav svg { width: 18px; height: 18px; }
+    .product-card__thumbs { display: flex; gap: 8px; margin: 8px 12px 0; overflow-x: auto; scrollbar-width: thin; }
+    .product-card__thumb {
+      flex: 0 0 auto; width: 56px; height: 56px; padding: 0; border: 2px solid transparent; border-radius: 8px;
+      background: #fff; cursor: pointer; overflow: hidden; opacity: .7;
+    }
+    .product-card__thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .product-card__thumb:hover { opacity: 1; }
+    .product-card__thumb[aria-current="true"] { border-color: #5b7cfa; opacity: 1; }
     .product-card__count {
       position: absolute; right: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px;
       background: rgba(8, 8, 11, .72); color: #fff; font-size: 12px; font-weight: 600; pointer-events: none;
@@ -519,7 +538,11 @@
         wrap.innerHTML =
           (photos.length ? `<div class="product-card__gallery"><div class="product-card__photos">${photos.map((i) =>
             `<img src="${escapeHtml(i.url)}" alt="${escapeHtml(String(i.alt || card.title || ""))}" loading="lazy">`).join("")}</div>`
-            + (photos.length > 1 ? `<span class="product-card__count">1 / ${photos.length}</span>` : "") + `</div>` : "")
+            + (photos.length > 1 ? `<button type="button" class="product-card__nav product-card__nav--prev" aria-label="Previous photo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>`
+              + `<button type="button" class="product-card__nav product-card__nav--next" aria-label="Next photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>`
+              + `<span class="product-card__count">1 / ${photos.length}</span>` : "") + `</div>`
+            + (photos.length > 1 ? `<div class="product-card__thumbs">${photos.map((i, n) =>
+              `<button type="button" class="product-card__thumb" aria-label="Photo ${n + 1} of ${photos.length}"${n === 0 ? ` aria-current="true"` : ""}><img src="${escapeHtml(i.url)}" alt="" loading="lazy"></button>`).join("")}</div>` : "") : "")
           + `<div class="product-card__body">`
           + `<h3 class="product-card__title">${escapeHtml(String(card.title || ""))}</h3>`
           + `<div class="product-card__price">${escapeHtml(String(card.price || ""))}${card.was ? `<s>${escapeHtml(String(card.was))}</s>` : ""}</div>`
@@ -536,10 +559,22 @@
         const strip = wrap.querySelector(".product-card__photos");
         const count = wrap.querySelector(".product-card__count");
         if (strip && count) {
-          strip.addEventListener("scroll", () => {
-            const at = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth)) + 1;
-            count.textContent = `${Math.min(photos.length, Math.max(1, at))} / ${photos.length}`;
-          }, { passive: true });
+          const prev = wrap.querySelector(".product-card__nav--prev");
+          const next = wrap.querySelector(".product-card__nav--next");
+          const thumbs = [...wrap.querySelectorAll(".product-card__thumb")];
+          const where = () => Math.min(photos.length, Math.max(1, Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth)) + 1));
+          const show = (n) => strip.scrollTo({ left: (Math.min(photos.length, Math.max(1, n)) - 1) * strip.clientWidth, behavior: "smooth" });
+          const mark = () => {
+            const at = where();
+            count.textContent = `${at} / ${photos.length}`;
+            if (prev) prev.disabled = at <= 1;
+            if (next) next.disabled = at >= photos.length;
+            thumbs.forEach((t, n) => { if (n === at - 1) t.setAttribute("aria-current", "true"); else t.removeAttribute("aria-current"); });
+          };
+          strip.addEventListener("scroll", mark, { passive: true });
+          if (prev) prev.addEventListener("click", () => show(where() - 1));
+          if (next) next.addEventListener("click", () => show(where() + 1));
+          thumbs.forEach((t, n) => t.addEventListener("click", () => show(n + 1)));
         }
         msg.insertAdjacentElement("afterend", wrap);
         // The card is tall: leave the reply at the top of the screen, not the card's last line.
