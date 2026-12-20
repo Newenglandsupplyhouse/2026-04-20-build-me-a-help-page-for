@@ -476,6 +476,9 @@ export async function openManuals(directory = DATA_DIR) {
         const shownOnce = new Set();
         const found = [];
         for (const { doc, row, score } of ranked) {
+          // A manual with no link gives the customer nothing to open, so it is never shown.
+          // (It still appears in /admin, marked "(no link)", so a link can be added.)
+          if (!linkFor(doc)) continue;
           if (shownOnce.has(doc.same_as)) continue;
           shownOnce.add(doc.same_as);
           const body = String(statements.passage.get(row)?.body || "");
