@@ -78,6 +78,21 @@ const textOf = (message) => (message?.content || [])
   .map((b) => b.text)
   .join("");
 
+// Dollars per million tokens (input, cache read, cache write, output), to log what each answer
+// costs against the monthly API credit. A model not listed logs tokens only.
+const PRICES = {
+  "claude-opus-5-5": [4, 0.2, 5, 20],
+  "claude-sonnet-5-5": [2, 0.1, 2.5, 10],
+  "claude-haiku-5-5": [0.1, 0.01, 0.125, 0.5]
+};
+function logUsage(model, used) {
+  const p = PRICES[model];
+  const cost = p
+    ? (used.input * p[0] + used.cacheRead * p[1] + used.cacheWrite * p[2] + used.output * p[3]) / 1e6 + used.searches * 0.01
+    : null;
+  console.log(`claude usage ${model}: in ${used.input}, cache read ${used.cacheRead}, cache write ${used.cacheWrite}, out ${used.output}, searches ${used.searches}${cost === null ? "" : `, about $${cost.toFixed(4)}`}`);
+}
+
 const searched = (message) => (message?.content || []).some((b) => b.type === "server_tool_use");
 
 // One finder answer. system: [stable instructions, ...this turn's notes]; the instructions are
@@ -100,6 +115,7 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
   };
   let text = "";
   let usedWebSearch = false;
+  const used = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, searches: 0 };
   // A web search can pause a long turn (stop_reason "pause_turn"); it is picked up where it stopped.
   for (let round = 0; round < 3; round += 1) {
     const stream = claudeClient().beta.messages.stream(params, { signal });
@@ -107,6 +123,12 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
     const message = await stream.finalMessage();
     text += textOf(message);
     usedWebSearch ||= searched(message);
+    const u = message.usage || {};
+    used.input += u.input_tokens || 0;
+    used.cacheRead += u.cache_read_input_tokens || 0;
+    used.cacheWrite += u.cache_creation_input_tokens || 0;
+    used.output += u.output_tokens || 0;
+    used.searches += u.server_tool_use?.web_search_requests || 0;
     if (message.stop_reason === "pause_turn") {
       params.messages = [...params.messages, { role: "assistant", content: message.content }];
       continue;
@@ -116,6 +138,7 @@ export async function claudeAnswer({ instructions, notes = [], messages, effort 
     }
     break;
   }
+  logUsage(params.model, used);
   if (!text.trim()) throw new Error("Claude returned no text.");
   return { text, usedWebSearch };
 }
