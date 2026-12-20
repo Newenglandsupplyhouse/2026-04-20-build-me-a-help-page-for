@@ -58,7 +58,6 @@ Fill in [\.env.deploy.example](C:/Users/jason/Documents/Codex/2026-04-20-build-m
 ```env
 OPENAI_API_KEY=sk-...
 OPENAI_MODEL=gpt-5-mini
-OPENAI_VECTOR_STORE_ID=vs_...
 ENABLE_WEB_SEARCH=true
 SHOPIFY_STORE_DOMAIN=your-store.myshopify.com
 SHOPIFY_STOREFRONT_ACCESS_TOKEN=your_real_storefront_token
