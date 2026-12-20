@@ -1,7 +1,7 @@
 // Offline checks for link-gate.mjs, built from real finder replies whose links were 404s
 // (chat log 2026-10-07 .. 11-25). Run from scripts/: node link-gate-test.mjs
 import assert from "node:assert/strict";
-import { gateProductLinks, storeLinksIn, closestHandle, REMOVED_LINK_NOTE, linkNamedProducts, linkStorePages, partNumbersInTitle, ONE_TAP_NOTE } from "../link-gate.mjs";
+import { gateProductLinks, storeLinksIn, closestHandle, REMOVED_LINK_NOTE, linkNamedProducts, linkOptionParts, linkStorePages, partNumbersInTitle, ONE_TAP_NOTE } from "../link-gate.mjs";
 import { withoutAttachmentWords, photoSearchText, photoContextNote, photoLogNote, PHOTO_ONLY_TEXT } from "../photo-reader.mjs";
 
 const SITE = "https://newenglandsupplyhouse.com/products/";
@@ -198,6 +198,63 @@ Examples of matching parts we currently stock
   assert.equal(linkStorePages("Check the manufacturer's return policy.").added.length, 0);
   assert.ok(ONE_TAP_NOTE.includes(`${HOME}/pages/return-policy`));
   ok("policies and pages are linked where they are mentioned, once");
+}
+
+
+// 18. Tap choices that are parts get their links (Jason, 2026-12-20). The reply is the real one
+// "Carrier furnace ignitor" got in the re-ask of 12/20: a question and four part numbers, no links.
+{
+  const products = [
+    { handle: "carrier-lh33zg001-hot-surface-ignitor", title: "Carrier LH33ZG001 Hot Surface Ignitor", price: "$38.20", available: true },
+    { handle: "carrier-lh33wz008-ignitor", title: "Carrier LH33WZ008 Ignitor", price: "$61.05", available: false },
+    { handle: "carrier-50hj403021-spark-ignitor", title: "Carrier 50HJ403021 Spark Ignitor", price: "", available: true },
+    { handle: "goodman-b1370154-rollout-switch", title: "Goodman B1370154 Rollout Switch 300F", price: "$12.00", available: true },
+    { handle: "goodman-10123529-rollout-limit-switch", title: "Goodman 10123529 Rollout Limit Switch", price: "$14.00", available: true },
+    { handle: "nordyne-626499r-furnace-flame-roll-out-switch", title: "Nordyne 626499R Furnace Flame Roll-Out Switch", price: "$24.82", available: true }
+  ];
+  const reply = "We carry several genuine Carrier ignitors. What number is on yours?\n\nOptions: Carrier LH33ZG001 | Carrier LH33WZ008 | Carrier 50HJ403021";
+  const r = linkOptionParts(reply, products);
+  assert.deepEqual(r.added, ["carrier-lh33zg001-hot-surface-ignitor", "carrier-lh33wz008-ignitor", "carrier-50hj403021-spark-ignitor"]);
+  assert.equal(r.reply, [
+    "We carry several genuine Carrier ignitors. What number is on yours?",
+    "",
+    `- **Carrier LH33ZG001 Hot Surface Ignitor** \u2014 $38.20 \u2014 [Product page](${SITE}carrier-lh33zg001-hot-surface-ignitor)`,
+    `- **Carrier LH33WZ008 Ignitor** \u2014 $61.05 \u2014 Sold out right now \u2014 [Product page](${SITE}carrier-lh33wz008-ignitor)`,
+    `- **Carrier 50HJ403021 Spark Ignitor** \u2014 [Product page](${SITE}carrier-50hj403021-spark-ignitor)`,
+    "",
+    "Options: Carrier LH33ZG001 | Carrier LH33WZ008 | Carrier 50HJ403021"
+  ].join("\n"));
+  assert.ok(r.reply.trimEnd().endsWith("Options: Carrier LH33ZG001 | Carrier LH33WZ008 | Carrier 50HJ403021"), "the Options line stays last, as written");
+  assert.equal(linkOptionParts(r.reply, products).added.length, 0, "a second pass adds nothing");
+  // A choice the reply already links is left alone.
+  const linked = `- [Carrier LH33ZG001 Hot Surface Ignitor](${SITE}carrier-lh33zg001-hot-surface-ignitor)\n\nWhich one?\n\nOptions: Carrier LH33ZG001 | Carrier LH33WZ008`;
+  assert.deepEqual(linkOptionParts(linked, products).added, ["carrier-lh33wz008-ignitor"]);
+  // When the question is its own last paragraph, the list goes above it, where the finder always puts a list.
+  assert.equal(linkOptionParts("We carry several genuine Carrier ignitors.\n\nWhat number is on yours?\n\nOptions: Carrier LH33ZG001 | Natural gas", products).reply,
+    `We carry several genuine Carrier ignitors.\n\n- **Carrier LH33ZG001 Hot Surface Ignitor** \u2014 $38.20 \u2014 [Product page](${SITE}carrier-lh33zg001-hot-surface-ignitor)\n\nWhat number is on yours?\n\nOptions: Carrier LH33ZG001 | Natural gas`);
+  // A choice in words is a kind of part, not one listing: it stays a tap button and nothing is guessed.
+  assert.equal(linkOptionParts("What brand is your furnace?\n\nOptions: Goodman rollout switch | Nordyne roll-out switch", products).added.length, 0);
+  // Not a part, no listing, no Options line, or no search results: nothing changes.
+  for (const text of ["Which is it?\n\nOptions: Natural gas | Propane", "Which one?\n\nOptions: Trane X13651 | Trane X13652", "We carry the Carrier LH33ZG001."]) {
+    assert.equal(linkOptionParts(text, products).reply, text);
+  }
+  assert.equal(linkOptionParts(reply, []).reply, reply);
+  // A bold Options label and a 115V rating in a choice are both handled.
+  assert.deepEqual(linkOptionParts("Which?\n\n**Options:** 115V Carrier LH33ZG001 | 115V", products).added, ["carrier-lh33zg001-hot-surface-ignitor"]);
+  assert.ok(/part you offer as a choice is a link too/.test(ONE_TAP_NOTE));
+  ok("tap choices that are parts are listed above the buttons with their links");
+}
+
+// 19. "2-Speed" in a listing's title is a rating, not its part number. On 2026-12-20 a reply that
+// described another motor as "a 2-speed 208/230V draft inducer motor" had those words linked to
+// this Lennox listing.
+{
+  const products = [{ handle: "lennox-16x30-inducer-motor-208-230v-1-32-hp-2-speed", title: "Lennox 16X30 Inducer Motor 208-230V 1/32 HP 2-Speed" }];
+  assert.deepEqual(partNumbersInTitle(products[0].title), []);
+  const reply = "We don't carry the Fasco A306, a 2-speed 208/230V draft inducer motor used in ICP furnaces.";
+  assert.equal(linkNamedProducts(reply, products).reply, reply);
+  assert.deepEqual(partNumbersInTitle("Trane BLW0864 Inducer Motor Assembly, 1-Stage"), ["BLW0864"]);
+  ok("a count-and-unit rating in a title is never linked as a part number");
 }
 
 

@@ -19,7 +19,7 @@ import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCh
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
 import { answerStyleNotes } from "./answer-style.mjs";
-import { gateProductLinks, linkNamedProducts, linkStorePages, ONE_TAP_NOTE, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
+import { gateProductLinks, linkNamedProducts, linkOptionParts, linkStorePages, ONE_TAP_NOTE, storefrontLiveHandles, storefrontSearchHandles } from "./link-gate.mjs";
 import { getFaqContext, gateFaqLinks, loadFaqs, faqStatus } from "./help-finder.mjs";
 import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
@@ -2431,9 +2431,16 @@ async function searchProductContext(conversation, options = {}) {
     // can be told apart: search found nothing, or search found it and the reply didn't use it.
     handles: products.map((p) => p.handle).filter(Boolean),
     // Handle and title of the same listings, so a reply that only names one can be given its link.
-    products: products.filter((p) => p.handle).map((p) => ({ handle: p.handle, title: p.title })),
+    // Price and stock ride along for a listing added as a linked choice (linkOptionParts).
+    products: products.filter((p) => p.handle).map((p) => ({ handle: p.handle, title: p.title, price: shownPrice(p.priceRange?.minVariantPrice), available: p.availableForSale !== false })),
     text: [lines.join("\n"), filterBlock].filter(Boolean).join("\n\n")
   };
+}
+
+// "$24.82" for a US-dollar price above zero, else "" (the bullet then carries no price).
+function shownPrice(money) {
+  const amount = Number(money?.amount);
+  return amount > 0 && (!money.currencyCode || money.currencyCode === "USD") ? `$${amount.toFixed(2)}` : "";
 }
 
 // Reasoning effort for both OpenAI calls. Kept deliberately narrow: an unknown value
@@ -2910,7 +2917,8 @@ const TAP_TO_ANSWER_RULE = `
 TAP-TO-ANSWER (always applies)
 - When you ask your one question and its likely answers are specific items from the search results (two part numbers, two model numbers, two brands' versions of the part, two lamp numbers), end the reply with one final line in exactly this form:
 Options: <answer 1> | <answer 2>
-- Give 2 to 4 answers, each copied exactly from the results and each searchable on its own (a part number, a model number, or a brand plus part type). This line is the one list of choices you may give.
+- Give 2 to 4 answers, each copied exactly from the results and each searchable on its own (a part number, a model number, or a brand plus part type). This line is the one place you ask the customer to pick.
+- When the answers are parts we list, also show each one above the question as its own bullet with its name, price and link, so the customer can open it or buy it without answering.
 - The page turns that line into buttons the customer taps instead of typing, so write the question itself in the sentence before it and never mention the buttons. No Options line on a reply that asks no question, and never an option like "yes", "no", "not sure" or "other".`;
 function withTapToAnswer(instructions) {
   const text = String(instructions || "");
@@ -3597,7 +3605,12 @@ const server = createServer(async (request, response) => {
       let named = { added: [] };
       let pages = { added: [] };
       try {
-        if (tool !== "help") named = linkNamedProducts(finalReply, openAIResponse.catalog?.products || []);
+        if (tool !== "help") {
+          named = linkNamedProducts(finalReply, openAIResponse.catalog?.products || []);
+          // A part offered as a tap choice is a link too, so Add to cart follows it (below).
+          const choices = linkOptionParts(named.reply || finalReply, openAIResponse.catalog?.products || []);
+          named = { reply: choices.reply, added: [...named.added, ...choices.added] };
+        }
         pages = linkStorePages(named.reply || finalReply);
         finalReply = pages.reply;
       } catch (error) {

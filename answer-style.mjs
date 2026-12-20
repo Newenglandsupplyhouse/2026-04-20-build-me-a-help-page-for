@@ -14,11 +14,18 @@ export const ANSWER_STYLE_NOTE = `How to write every reply:
 // catalytic converter rebuilds are our own rebuilds.
 export const PARTS_RULES_NOTE = `Never say where a part ships from: no warehouse, city or state. Missouri has nothing to do with these parts, so never mention it. Never name D&S or any other maker or supplier for the catalytic converter rebuilds: they are New England Supply House rebuilds.`;
 
+// Jason, 2026-12-20: "whenever we're giving a suggestion or option, make sure that they are always
+// hyperlinks. Always make it easy for the user to get to the product." A re-ask of 299 real
+// questions showed the same broad request ("Carrier furnace ignitor", "rheem blower") answered
+// two ways: sometimes the parts with their links, sometimes only "what's the part number?".
+// The first is what the finder always did before, and what the /admin instructions ask for.
+export const SHOW_PARTS_NOTE = `Show the parts, then ask. This is for a message with no part number and no unit model number in it: only a brand, a kind of part, or both ("Carrier furnace ignitor", "rheem blower", "flame roll out switch"). When the results show parts of that kind, show them before you ask anything: the closest ones, up to 5 with in-stock ones first, each as its own bullet with its name, price and link. Then ask the one question that picks among them. A message that gives a part number is different: find that part first, the full way, including the number that replaced it, before you say anything about other parts. Whenever you do write that we carry "several", "many" or "other" parts of a kind, show them the same way.`;
+
 // Lamps do ship from Missouri, but it is only worth saying when the customer asks about shipping.
 export const LAMP_RULES_NOTE = `Only say where lamps ship from when the customer asks about shipping, delivery or pickup.`;
 
 // The notes for one finder. The Help Finder answers from FAQ text and keeps its own rules.
 export function answerStyleNotes(tool) {
   if (tool === "help") return [];
-  return [ANSWER_STYLE_NOTE, tool === "lamp" ? LAMP_RULES_NOTE : PARTS_RULES_NOTE];
+  return tool === "lamp" ? [ANSWER_STYLE_NOTE, LAMP_RULES_NOTE] : [ANSWER_STYLE_NOTE, SHOW_PARTS_NOTE, PARTS_RULES_NOTE];
 }
