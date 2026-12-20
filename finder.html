@@ -133,12 +133,21 @@
       margin: -6px 0 16px; border: 1px solid var(--border); border-radius: var(--radius);
       background: var(--panel); overflow: hidden;
     }
-    .product-card__photos { display: flex; gap: 8px; overflow-x: auto; padding: 12px 12px 0; scroll-snap-type: x mandatory; }
-    .product-card__photos img {
-      flex: 0 0 auto; height: 220px; max-width: 86%; width: auto; object-fit: contain;
-      background: #fff; border-radius: 10px; scroll-snap-align: start;
+    /* One photo at a time, the main one first; swipe sideways for the rest. */
+    .product-card__gallery { position: relative; margin: 12px 12px 0; }
+    .product-card__photos {
+      display: flex; overflow-x: auto; border-radius: 10px; background: #fff;
+      scroll-snap-type: x mandatory; scrollbar-width: none;
     }
-    .product-card__photos img:only-child { margin: 0 auto; }
+    .product-card__photos::-webkit-scrollbar { display: none; }
+    .product-card__photos img {
+      flex: 0 0 100%; width: 100%; height: 260px; object-fit: contain;
+      background: #fff; scroll-snap-align: start; scroll-snap-stop: always;
+    }
+    .product-card__count {
+      position: absolute; right: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px;
+      background: rgba(8, 8, 11, .72); color: #fff; font-size: 12px; font-weight: 600; pointer-events: none;
+    }
     .product-card__body { padding: 14px 16px 16px; }
     .product-card__title { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 6px; }
     .product-card__price { font-size: 20px; font-weight: 700; }
@@ -508,8 +517,9 @@
         const refs = Array.isArray(card.crossRefs) ? card.crossRefs.filter((r) => typeof r === "string") : [];
         const page = tagStoreLink(escapeHtml(String(card.url || "")));
         wrap.innerHTML =
-          (photos.length ? `<div class="product-card__photos">${photos.map((i) =>
-            `<img src="${escapeHtml(i.url)}" alt="${escapeHtml(String(i.alt || card.title || ""))}" loading="lazy">`).join("")}</div>` : "")
+          (photos.length ? `<div class="product-card__gallery"><div class="product-card__photos">${photos.map((i) =>
+            `<img src="${escapeHtml(i.url)}" alt="${escapeHtml(String(i.alt || card.title || ""))}" loading="lazy">`).join("")}</div>`
+            + (photos.length > 1 ? `<span class="product-card__count">1 / ${photos.length}</span>` : "") + `</div>` : "")
           + `<div class="product-card__body">`
           + `<h3 class="product-card__title">${escapeHtml(String(card.title || ""))}</h3>`
           + `<div class="product-card__price">${escapeHtml(String(card.price || ""))}${card.was ? `<s>${escapeHtml(String(card.was))}</s>` : ""}</div>`
@@ -523,9 +533,19 @@
         buy.href = card.cart;
         buy.setAttribute("aria-label", "Add to cart: " + (card.title || card.handle));
         buy.addEventListener("click", () => logBuyTap(card.handle));
+        const strip = wrap.querySelector(".product-card__photos");
+        const count = wrap.querySelector(".product-card__count");
+        if (strip && count) {
+          strip.addEventListener("scroll", () => {
+            const at = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth)) + 1;
+            count.textContent = `${Math.min(photos.length, Math.max(1, at))} / ${photos.length}`;
+          }, { passive: true });
+        }
         msg.insertAdjacentElement("afterend", wrap);
         // The card is tall: leave the reply at the top of the screen, not the card's last line.
-        setTimeout(() => { msg.scrollIntoView({ block: "start" }); }, 150);
+        // The buttons added after it must not pull the screen back down.
+        holdScrollUntil = Date.now() + 1500;
+        for (const wait of [0, 200, 700]) setTimeout(() => { msg.scrollIntoView({ block: "start" }); }, wait);
       }
 
       // ---- tap-to-answer -------------------------------------------------
@@ -1005,8 +1025,9 @@
         scrollToBottom();
       }
 
+      let holdScrollUntil = 0; // set by offerCard: the reply stays at the top of the screen
       function scrollToBottom() {
-        requestAnimationFrame(() => { chatEl.scrollTop = chatEl.scrollHeight; });
+        requestAnimationFrame(() => { if (Date.now() >= holdScrollUntil) chatEl.scrollTop = chatEl.scrollHeight; });
       }
 
       function setBusy(state) {
