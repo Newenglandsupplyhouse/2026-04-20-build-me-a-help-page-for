@@ -5,7 +5,7 @@ This project gives you:
 - A Node server for your Shopify help page and OpenAI bridge
 - A proxied Chatbase help page route you can host on your own backend
 - Optional live Shopify product lookup through the Storefront API
-- Vector store search through `file_search`
+- Its own manual library (`manuals.mjs`): every manual's name, link and text in one SQLite file on the server's disk, searched without any outside service
 - Optional web fallback through `web_search`
 - Shopify theme files you can paste into a section and page template
 
@@ -23,7 +23,7 @@ This project gives you:
 
 1. Copy `.env.example` to `.env`
 2. Add your OpenAI API key
-3. Add your vector store ID
+3. Manuals need no key: the library is a file on the server's disk, filled from `/admin` (Knowledge) or in bulk through `/admin/api/kb/import`
 4. Add your Shopify store domain, for example `your-store.myshopify.com`
 5. Add a Shopify Storefront API access token
 6. Set `SHOPIFY_STOREFRONT_ORIGIN` to your store domain
@@ -69,7 +69,7 @@ The backend can pull live product data from Shopify before asking OpenAI to answ
 - It queries the Storefront API GraphQL endpoint at `https://{store}.myshopify.com/api/2026-01/graphql.json`
 - It searches up to 5 matching products based on the shopper's latest message
 - Product title, price, availability, variants, vendor, type, and product URL are added as live context
-- OpenAI then combines that live catalog context with your vector store and optional web search
+- The model then combines that live catalog context with optional web search
 
 To enable this, create a Storefront API token in Shopify with product listing read access and set:
 
@@ -92,9 +92,9 @@ More detail is in `SHOPIFY_TOKEN_SETUP.md`.
 
 - The page sends the whole conversation history to OpenAI on each request.
 - The backend can also send live Shopify catalog results based on the user's latest message.
-- The assistant can search your vector store automatically.
+- When a customer asks for a manual, the server searches its own manual library and lists the matches. The model is not involved.
 - If `ENABLE_WEB_SEARCH=true`, it can also use web search when needed.
-- If Shopify credentials are not configured, the app still works with OpenAI plus your vector store.
+- If Shopify credentials are not configured, the app still works, without live catalog results.
 - `SHOPIFY_STOREFRONT_ORIGIN` must match the exact storefront origin that loads the page, including `https://`.
 - If you use both a `myshopify.com` domain and a custom storefront domain, set `SHOPIFY_STOREFRONT_ORIGIN` to a comma-separated list such as `https://store.example.com,https://your-store.myshopify.com`.
 - Your Shopify iframe should point to your backend domain, for example `https://shopify-help-chat.onrender.com/finder`.
