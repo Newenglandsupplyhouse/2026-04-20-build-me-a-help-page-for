@@ -26,6 +26,7 @@ import { guideOffer, guidesNote, openedNote, findGuide } from "./guides.mjs";
 import { openaiModel } from "./openai-model.mjs";
 import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
+import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntry } from "./cross-reference.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
@@ -2504,6 +2505,18 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   // (link gate, Add to cart).
   const searchOn = finderSearchOn(isHelp ? "help" : options.tool);
   const ownSearches = [];
+  // The checked cross-reference list (cross-reference.mjs): a number on it comes with its
+  // listing already read, as a verified match. Its listing counts as found, like a search's.
+  const crossRefsGiven = new Set();
+  const noteCrossReferences = (matches) => {
+    for (const { entry, listing } of matches) {
+      crossRefsGiven.add(entry.id);
+      ownSearches.push({ query: `cross-reference ${entry.number}`, handles: [listing.handle], products: [{ handle: listing.handle, title: listing.title, price: listing.price, available: listing.available }] });
+      console.log(`finder (${options.tool || "hvac"}): cross-reference ${entry.number} -> ${listing.handle}`);
+    }
+    return crossReferenceNote(matches);
+  };
+  const crossRefNote = isHelp ? "" : noteCrossReferences(await crossReferenceMatches(latestSearchMessage(conversation, { photoRead }), options.tool || "hvac"));
   const runCatalogSearch = async (name, input) => {
     if (name === READ_LISTING_TOOL.name) {
       const listing = await readListing(input?.handle);
@@ -2518,13 +2531,16 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     const found = await searchProductContext(conversation, { tool: options.tool, message: query, readLinks: false });
     ownSearches.push({ query, handles: found?.handles || [], products: found?.products || [] });
     console.log(`finder (${options.tool || "hvac"}): searched "${query}" -> ${(found?.handles || []).length} listings`);
-    return found?.text || `Live Shopify product search for "${query}" returned no matches.`;
+    const results = found?.text || `Live Shopify product search for "${query}" returned no matches.`;
+    // A number the finder learned along the way (the maker's own number for a part) may be on the list.
+    const listed = noteCrossReferences(await crossReferenceMatches(query, options.tool || "hvac", crossRefsGiven));
+    return listed ? `${listed}\n\n${results}` : results;
   };
 
   const askClaude = async (emit) => {
     const { text, usedWebSearch } = await claudeAnswer({
       instructions: searchOn ? `${instructions}\n\n${finderMethod({ web: enableWebSearch })}` : instructions,
-      notes: searchOn ? [...notes, LOOK_FIRST_NOTE] : notes,
+      notes: searchOn ? [...notes, LOOK_FIRST_NOTE, crossRefNote] : [...notes, crossRefNote],
       messages: claudeMessages(conversation, { images: !isHelp }),
       effort: searchOn ? methodEffort(reasoningEffort) : reasoningEffort,
       webSearch: enableWebSearch,
@@ -2555,7 +2571,7 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
       body: JSON.stringify({
         model,
         store: false,
-        input: [...notes.map((text) => ({ role: "system", content: [{ type: "input_text", text }] })), ...input],
+        input: [...[...notes, crossRefNote].filter(Boolean).map((text) => ({ role: "system", content: [{ type: "input_text", text }] })), ...input],
         tools,
         // Streaming changes WHEN the words arrive, not what they are: the completed
         // payload is reassembled below and every gate downstream still runs on it.
@@ -2614,6 +2630,25 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   };
 }
 
+// The numbers in `text` that are on the checked cross-reference list, each with its listing read
+// live. given: entries the model already has this turn. A listing that is gone or can't be read
+// drops its entry, and the finder looks the number up as it would without the list.
+async function crossReferenceMatches(text, tool, given = new Set()) {
+  if (!crossReferenceOn()) return [];
+  let found = [];
+  try {
+    found = openCrossReferences().find(text).filter(({ entry }) => !given.has(entry.id));
+  } catch (error) {
+    console.error(`cross-reference list: ${error.message}`);
+  }
+  const read = await Promise.all(found.map(async (match) => {
+    const listing = await readListing(match.entry.handle).catch(() => null);
+    if (!listing) console.log(`finder (${tool}): cross-reference ${match.entry.number} skipped, listing ${match.entry.handle} could not be read`);
+    return listing ? { ...match, listing } : null;
+  }));
+  return read.filter(Boolean);
+}
+
 // read_listing (catalog-search.mjs): one live listing in full, so a match can be checked before
 // it is offered. null when no published listing has that handle. The supplier (vendor) is
 // confidential and is never included.
@@ -2670,7 +2705,7 @@ async function readListing(rawHandle) {
     equipment ? "NESH Equipment listing: if its description says to call, you may give that number as our own line (\"Call us at ...\")." : "",
     `full description: ${(equipment ? String(product.description || "").replace(/\s+/g, " ").trim() : withoutContactLines(product.description)).slice(0, 2500) || "(none)"}`
   ].filter(Boolean).join("\n");
-  return { handle: product.handle, title: product.title, text };
+  return { handle: product.handle, title: product.title, text, price: shownPrice(minPrice), available: product.availableForSale !== false };
 }
 
 // A catalytic converter, DPF or NESH Equipment listing: the collections the theme gives the
@@ -3321,6 +3356,70 @@ const server = createServer(async (request, response) => {
       const q = requestUrl.searchParams.get("q") || "";
       const found = (await findManuals(q)).filter((doc) => documentMatchesQuery(doc, significantQueryTokens(q)));
       sendJson(response, 200, { documents: found.slice(0, 8).map(({ fileId, filename, url, score, snippet }) => ({ fileId, filename, url, score, snippet })) }, origin);
+      return;
+    }
+
+    // ---------- The checked cross-reference list (cross-reference.mjs) ----------
+    if (requestUrl.pathname === "/admin/api/xref" && request.method === "GET") {
+      try {
+        const store = openCrossReferences();
+        sendJson(response, 200, { on: crossReferenceOn(), entries: store.list() }, origin);
+      } catch (error) {
+        sendJson(response, 500, { error: error.message }, origin);
+      }
+      return;
+    }
+
+    // One entry ({ number, handle, relation, ours, what, needs, proof }) or many ({ entries: [...] }).
+    // An entry goes on the list only if its listing is live on the store right now.
+    if (requestUrl.pathname === "/admin/api/xref" && request.method === "POST") {
+      try {
+        const body = await readJsonBody(request, 2 * 1048576);
+        const asked = Array.isArray(body.entries) ? body.entries : [body];
+        if (!asked.length || asked.length > 500) throw new Error("Send 1 to 500 entries.");
+        const added = [];
+        const refused = [];
+        for (const raw of asked) {
+          try {
+            const entry = validateEntry(raw);
+            const listing = await readListing(entry.handle);
+            if (!listing) throw new Error(`We have no live listing with the handle ${entry.handle}.`);
+            added.push({ ...entry, handle: listing.handle, title: listing.title });
+          } catch (error) {
+            refused.push({ number: String(raw?.number || "").slice(0, 60), why: error.message });
+          }
+        }
+        // One entry that can't go on is an error; in a batch the good ones still go on.
+        if (!added.length) throw new Error(refused[0]?.why || "Nothing to add.");
+        const store = openCrossReferences();
+        store.put(added.map(({ title, ...entry }) => entry));
+        sendJson(response, 200, { ok: true, added: added.map(({ id, number, handle, title }) => ({ id, number, handle, title })), refused, count: store.count() }, origin);
+      } catch (error) {
+        sendJson(response, 400, { error: error.message }, origin);
+      }
+      return;
+    }
+
+    // What the finder would be told for a message, with no AI call: the entries it names and
+    // whether each listing can be read.
+    if (requestUrl.pathname === "/admin/api/xref/check" && request.method === "GET") {
+      const q = requestUrl.searchParams.get("q") || "";
+      const matches = await crossReferenceMatches(q, "check");
+      sendJson(response, 200, {
+        on: crossReferenceOn(),
+        matches: matches.map(({ entry, asked, listing }) => ({ asked, number: entry.number, handle: listing.handle, title: listing.title, available: listing.available })),
+        note: crossReferenceNote(matches)
+      }, origin);
+      return;
+    }
+
+    const xrefDelete = requestUrl.pathname.match(/^\/admin\/api\/xref\/(x[0-9a-f]{12})$/);
+    if (xrefDelete && request.method === "DELETE") {
+      try {
+        sendJson(response, 200, { ok: openCrossReferences().remove(xrefDelete[1]) }, origin);
+      } catch (error) {
+        sendJson(response, 500, { error: error.message }, origin);
+      }
       return;
     }
 
