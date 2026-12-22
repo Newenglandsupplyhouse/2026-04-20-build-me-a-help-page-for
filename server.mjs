@@ -27,6 +27,7 @@ import { openaiModel } from "./openai-model.mjs";
 import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
+import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2906,6 +2907,43 @@ async function handleLampList(request, response) {
   }
 }
 
+// Lamp reminder sign-up and cancel (lamp-reminder.mjs). Storefront origins only for the page; the cancel
+// also answers a mail client's one-click unsubscribe (POST, no Origin) and a plain GET of that address.
+async function handleLampReminder(request, response, requestUrl) {
+  const origin = String(request.headers.origin || "");
+  const reply = (status, body) => {
+    response.writeHead(status, { ...pdpCorsHeaders(origin), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    response.end(JSON.stringify(body));
+  };
+  if (request.method === "OPTIONS") { response.writeHead(204, pdpCorsHeaders(origin, true)); response.end(); return; }
+  const cancel = requestUrl.pathname === "/api/lamp-reminder-cancel";
+  if (cancel && request.method === "GET") {
+    const r = await lampReminderCancel(requestUrl.searchParams.get("t"));
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
+    response.end(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lamp reminder</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;line-height:1.5;color:#14161f">
+<h1 style="font-size:22px">${r.ok ? "Your lamp reminder is cancelled." : "We couldn't find that reminder."}</h1>
+<p>${r.ok ? "You won't get that email." : "It may already be cancelled."}</p>
+<p><a href="https://newenglandsupplyhouse.com" style="color:#274a70">New England Supply House</a></p></body></html>`);
+    return;
+  }
+  if (request.method !== "POST" || (!cancel && pdpOriginRefused(origin))) { reply(request.method === "POST" ? 403 : 405, { ok: false }); return; }
+  try {
+    if (cancel) {
+      let t = requestUrl.searchParams.get("t");
+      if (!t) { const body = await readJsonBody(request, 2 * 1024).catch(() => ({})); t = body.t; }
+      reply(200, await lampReminderCancel(t));
+      return;
+    }
+    const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
+    if (signupRejected(ip)) { reply(429, { ok: false, reason: "busy" }); return; }
+    reply(200, await lampReminderSignup(await readJsonBody(request, 4 * 1024)));
+  } catch (error) {
+    console.error(`lamp reminder: ${error.message}`);
+    if (!response.headersSent) reply(500, { ok: false, reason: "error" });
+  }
+}
+
 async function handlePdpStock(request, response, pathname) {
   const origin = String(request.headers.origin || "");
   const reply = (status, payload) => {
@@ -2955,6 +2993,11 @@ const server = createServer(async (request, response) => {
 
   if (requestUrl.pathname === "/api/lamp-list") {
     await handleLampList(request, response);
+    return;
+  }
+
+  if (requestUrl.pathname === "/api/lamp-reminder" || requestUrl.pathname === "/api/lamp-reminder-cancel") {
+    await handleLampReminder(request, response, requestUrl);
     return;
   }
 
