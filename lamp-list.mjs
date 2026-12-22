@@ -52,7 +52,7 @@ const hasDigit = (t) => /\d/.test(t);
 // ------------------------------------------------------------------ the index
 const TAIL = /\s+(?:genuine\s+oem\s+|oem\s+|compatible\s+|original\s+)*replacement\s+projector\s+(?:lamp|bulb)\b/i;
 // The same part codes the finder treats as lamps, not projectors.
-const LAMP_CODE = /^(elplp\d+|elp-?lp\d+|et-?la[a-z]*\d*[a-z]*|poa-?lmp\d+|bl-?f[a-z]?\d+[a-z]*|lmp-?[a-z]?\d+[a-z]*|vlt-?[a-z0-9]*lp|np\d+lp|sp-?lamp-?\d+|dt\d{5}|rlc-?\d+|an-?[a-z0-9]+lp|tlp-?l[a-z]?\d+|lv-?lp\d+|rs-?lp\d+|5j[a-z0-9]{6,}|v13h\w+)$/i;
+export const LAMP_CODE = /^(elplp\d+|elp-?lp\d+|et-?la[a-z]*\d*[a-z]*|poa-?lmp\d+|bl-?f[a-z]?\d+[a-z]*|lmp-?[a-z]?\d+[a-z]*|vlt-?[a-z0-9]*lp|np\d+lp|sp-?lamp-?\d+|dt\d{5}|rlc-?\d+|an-?[a-z0-9]+lp|tlp-?l[a-z]?\d+|lv-?lp\d+|rs-?lp\d+|5j[a-z0-9]{6,}|v13h\w+)$/i;
 const squash = (toks) => toks.join("");
 
 /** Which projector (or lamp code) a title is named for: { maker, rest, label } or null. */
@@ -289,7 +289,7 @@ export function matchLine(asked) {
 // ------------------------------------------------------------------ the store, live
 const store = () => ({ domain: process.env.SHOPIFY_STORE_DOMAIN, token: process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN, version: process.env.SHOPIFY_API_VERSION || "2026-01" });
 const FIELDS = `id title handle productType availableForSale featuredImage{ url(transform:{maxWidth:160}) } variants(first:1){ nodes{ id availableForSale price{ amount } } }`;
-async function ask(query, variables, fetchImpl) {
+export async function ask(query, variables, fetchImpl) {
   const { domain, token, version } = store();
   const r = await fetchImpl(`https://${domain}/api/${version}/graphql.json`, {
     method: "POST", headers: { "content-type": "application/json", "X-Shopify-Storefront-Access-Token": token },
