@@ -318,6 +318,27 @@
         <input type="text" id="kb-link" placeholder="Link customers will open, e.g. a Google Drive link (optional). Left blank, the finder keeps the file and opens it from its own address." style="margin-bottom:10px">
         <button class="small" id="kb-upload-btn" onclick="el('kb-upload').click()">⬆ Upload document</button>
       </div>
+      <div class="card">
+        <h2>Cross-reference list <span id="xref-count" style="color:var(--muted);font-size:12px;font-weight:400;margin-left:8px"></span></h2>
+        <p class="hint">Numbers customers ask for that we file under another number. When a message names a number on this list, both finders give its listing as the part, the same way every time, without looking it up again. Only add a match that a maker's page or a parts list proves.</p>
+        <input type="text" id="xref-filter" placeholder="Filter by number or listing…" oninput="filterXref()" style="margin-bottom:10px">
+        <div id="xref-list" style="margin-bottom:14px; max-height: 420px; overflow-y: auto;">Loading…</div>
+        <div class="row">
+          <div><label>Number the customer asks for</label><input type="text" id="xref-number" placeholder="103614-08"></div>
+          <div><label>What it is</label><input type="text" id="xref-what" placeholder="Lennox furnace pressure switch"></div>
+        </div>
+        <div class="row">
+          <div><label>Our listing (product page link or handle)</label><input type="text" id="xref-handle" placeholder="https://newenglandsupplyhouse.com/products/…"></div>
+          <div><label>The number our listing goes by</label><input type="text" id="xref-ours" placeholder="11U71"></div>
+        </div>
+        <div class="row">
+          <div><label>How they relate</label><select id="xref-relation"><option value="replaced">The asked number was replaced by ours</option><option value="same">The same part under another number</option><option value="fits">A unit's model, and ours is the part it takes</option></select></div>
+          <div><label>Words that must also be in the message (optional)</label><input type="text" id="xref-needs" placeholder="electrode, electrodes"></div>
+        </div>
+        <label>How it was checked</label>
+        <input type="text" id="xref-proof" placeholder="The maker's page or parts list that says so" style="margin-bottom:12px">
+        <button class="primary" onclick="addXref()">Add to the list</button>
+      </div>
     </section>
 
     <!-- ============ INTERFACE ============ -->
@@ -414,7 +435,7 @@
       document.querySelectorAll("section").forEach((x) => x.classList.toggle("active", x.id === s));
       document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.s === s));
       if ((s === "activity" || s === "analytics") && !logsCache) loadLogs();
-      if (s === "knowledge" && !loadKb.done) { loadKb.done = true; loadKb(); }
+      if (s === "knowledge" && !loadKb.done) { loadKb.done = true; loadKb(); loadXref(); }
       if (s === "history") loadHistory();
     }
     window.addEventListener("hashchange", route);
@@ -1077,6 +1098,51 @@
       const r = await fetch("/admin/api/kb", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename, base64: b64 }) });
       if (r.ok) { flash("Note added ✓"); el("snip-title").value = ""; el("snip-body").value = ""; loadKb(); }
       else flash("Failed: " + ((await r.json()).error || r.status), false);
+    }
+
+    /* ---------- cross-reference list ---------- */
+    const XREF_WORDS = { replaced: "was replaced by", same: "is the same part as", fits: "takes" };
+    function filterXref() {
+      const q = el("xref-filter").value.trim().toLowerCase();
+      document.querySelectorAll("#xref-list .kb-file").forEach((row) => {
+        row.style.display = !q || row.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    }
+    async function loadXref() {
+      try {
+        const d = await fetch("/admin/api/xref").then((r) => r.json());
+        if (d.error) throw new Error(d.error);
+        el("xref-count").textContent = `${d.entries.length} ${d.entries.length === 1 ? "number" : "numbers"}${d.on ? "" : " · switched off (FINDER_XREF=off)"}`;
+        el("xref-list").innerHTML = d.entries.length ? "" : '<span class="empty">Nothing on the list yet.</span>';
+        d.entries.forEach((x) => {
+          const row = document.createElement("div");
+          row.className = "kb-file";
+          row.title = x.proof;
+          const listing = `<a href="https://newenglandsupplyhouse.com/products/${esc(x.handle)}" target="_blank" rel="noopener">${esc(x.ours || x.handle)}</a>`;
+          row.innerHTML = `<span class="name"><b>${esc(x.number)}</b> ${esc(XREF_WORDS[x.relation] || "")} ${listing}${x.what ? ` <span class="meta">${esc(x.what)}</span>` : ""}${x.needs.length ? ` <span class="meta">(only with: ${esc(x.needs.join(", "))})</span>` : ""}</span>`;
+          const del = document.createElement("button");
+          del.className = "small danger"; del.textContent = "Delete";
+          del.onclick = async () => {
+            if (!confirm(`Take ${x.number} off the list? The finders will go back to looking it up each time.`)) return;
+            const r2 = await fetch("/admin/api/xref/" + encodeURIComponent(x.id), { method: "DELETE" });
+            if (r2.ok) { flash("Deleted ✓"); loadXref(); } else flash("Delete failed", false);
+          };
+          row.appendChild(del);
+          el("xref-list").appendChild(row);
+        });
+        filterXref();
+      } catch (e) {
+        el("xref-list").innerHTML = `<span class="empty" style="color:var(--red)">Couldn't load the list: ${esc(e.message)}</span>`;
+      }
+    }
+    async function addXref() {
+      const entry = { number: el("xref-number").value, what: el("xref-what").value, handle: el("xref-handle").value, ours: el("xref-ours").value, relation: el("xref-relation").value, needs: el("xref-needs").value, proof: el("xref-proof").value };
+      const r = await fetch("/admin/api/xref", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return flash(d.error || "Couldn't add it", false);
+      flash(`Added ✓ ${d.added[0].number} now answers with ${d.added[0].title}`);
+      ["xref-number", "xref-what", "xref-handle", "xref-ours", "xref-needs", "xref-proof"].forEach((id) => { el(id).value = ""; });
+      loadXref();
     }
 
     // The tool lives in the query string, never the hash: route() matches the hash

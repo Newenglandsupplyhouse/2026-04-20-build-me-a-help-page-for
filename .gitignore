@@ -14,3 +14,6 @@ node_modules/
 # The manual library when the finder runs on a PC (on the server it is on the disk)
 manuals.db*
 manual-files/
+
+# The cross-reference list when the finder runs on a PC (on the server it is on the disk)
+cross-references.json*
