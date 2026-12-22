@@ -69,6 +69,11 @@ const sent = crmCalls.at(-1);
 assert.ok(sent.url.endsWith("/api/hooks/lamp-reminder?secret=s3cret"));
 assert.equal(sent.body.email, "pat@example.com"); assert.equal(sent.body.handle, "home-cinema-5030ub-lamp"); assert.equal(sent.body.label, "Den");
 assert.equal(sent.body.filterHandle, filters[0].handle); assert.equal(sent.body.sessionId, "abc"); assert.equal(sent.body.test, false);
+assert.equal(sent.body.care, false);                                                             // not ticked: no filter reminders
+await R.lampReminderSignup({ ...base, handle: "home-cinema-5030ub-lamp", care: true });
+assert.equal(crmCalls.at(-1).body.care, true);
+await R.lampReminderSignup({ ...base, handle: "home-cinema-5030ub-lamp", care: "yes" });
+assert.equal(crmCalls.at(-1).body.care, false);                                                  // only a real true counts
 await R.lampReminderSignup({ ...base, test: true });
 assert.ok(crmCalls.at(-1).body.sessionId.startsWith("TEST-")); assert.equal(crmCalls.at(-1).body.test, true);
 assert.equal((await R.lampReminderSignup({ ...base, email: "limit@example.com" })).reason, "limit");
@@ -80,6 +85,10 @@ delete process.env.LAMP_REMINDER;
 assert.deepEqual(await R.lampReminderCancel("short"), { ok: false });
 assert.deepEqual(await R.lampReminderCancel("a".repeat(24)), { ok: true });
 assert.deepEqual(await R.lampReminderCancel("b".repeat(24)), { ok: false });
+assert.deepEqual(await R.lampReminderCancel("a".repeat(24), { what: "care" }), { ok: true, what: "care" });
+assert.deepEqual(crmCalls.at(-1).body, { token: "a".repeat(24), what: "care" });                // filter reminders only
+await R.lampReminderCancel("a".repeat(24), { what: "everything" });
+assert.deepEqual(crmCalls.at(-1).body, { token: "a".repeat(24) });
 
 // ---- the limit
 for (let i = 0; i < 20; i++) assert.equal(R.signupRejected("1.2.3.4", 1000 + i), false);
