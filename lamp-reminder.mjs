@@ -102,18 +102,22 @@ export async function lampReminderSignup(body, { fetchImpl = fetch, crmFetch = f
     email, sessionId, test, asked: String(body?.model || "").slice(0, 200), fits: lamp.fits, label: String(body?.label || "").slice(0, 60),
     handle: lamp.handle, title: lamp.title, filterHandle: filter?.handle || "", filterTitle: filter?.title || "",
     installedOn: String(body?.installedOn || ""), lampHours: body?.lampHours === "" || body?.lampHours == null ? null : Number(body.lampHours), hoursPerWeek, mode,
+    care: body?.care === true,
   }, crmFetch).catch(() => ({ ok: false, reason: "error" }));
   if (!crm.ok) return { ok: false, reason: crm.reason || "error" };
   return {
     ok: true, remindOn: crm.remindOn, endOn: crm.endOn, ratedHours: crm.ratedHours, ratedKnown: crm.ratedKnown, pastDue: crm.pastDue, life: crm.life,
+    careOn: crm.careOn || null, careWords: crm.careWords || "",
     lamp: { title: lamp.title, handle: lamp.handle, price: lamp.price, inStock: lamp.status === "ok" }, fits: lamp.fits,
     filter: filter ? { title: filter.title, handle: filter.handle, price: filter.price } : null,
   };
 }
 
-export async function lampReminderCancel(token, { fetchImpl = fetch } = {}) {
+/** what = "care": stop only the filter reminders; the lamp reminder stays. */
+export async function lampReminderCancel(token, { fetchImpl = fetch, what = "" } = {}) {
   const t = String(token || "").trim();
   if (!TOKEN_RE.test(t)) return { ok: false };
-  const r = await postCrm("lamp-reminder-cancel", { token: t }, fetchImpl).catch(() => ({ ok: false }));
-  return { ok: Boolean(r.ok) };
+  const care = what === "care";
+  const r = await postCrm("lamp-reminder-cancel", care ? { token: t, what: "care" } : { token: t }, fetchImpl).catch(() => ({ ok: false }));
+  return care ? { ok: Boolean(r.ok), what: "care" } : { ok: Boolean(r.ok) };
 }
