@@ -1,7 +1,7 @@
 // Prepaid inbound shipping label product (2026-11-05, Jason: "can i offer the customer the ability to buy a
 // shipping label using my rates to send these into us"). Creates/updates the Shopify product
 // /products/prepaid-inbound-shipping-label: the customer buys the label, the order carries their address, and
-// Jason emails them a UPS Ground label (24 x 24 x 24 in, up to 40 lb, $10,000 coverage) bought at NESH's rate.
+// Jason emails them a UPS Ground label (one box up to 25 x 19 x 13 in and 20 lb fully packed, up to $5,000 coverage) bought at NESH's rate.
 // Credentials: SHOPIFY_ADMIN_TOKEN / SHOPIFY_STORE_DOMAIN / SHOPIFY_API_VERSION from the nesh-crm Render service
 // env vars via ~/.render-api-key.txt (same as scrap_cat_page.mjs). Never prints them.
 // Usage: node inbound_label_product.mjs dry   --price 149 [--status draft|active]
@@ -19,21 +19,23 @@ if(!["dry","apply"].includes(cmd)||!PRICE||isNaN(+PRICE)){console.log("usage: no
 const APPLY=cmd==="apply";
 
 const HANDLE="prepaid-inbound-shipping-label";
-const TITLE="$250 Flat Rate Shipping Label: Send Your Unit to Us";
+const TITLE="$250 Flat Rate Shipping Label: Send Your Unit to Us (box up to 25 x 19 x 13 in, 20 lb max)";
 const SKU="NESH-INBOUND-LABEL";
 const SEO_TITLE="$250 Flat Rate Shipping Label to Send Your Unit to Us | NESH";
-const SEO_DESC="A prepaid UPS Ground shipping label you use to send your wood chipper catalytic converter to New England Supply House for rebuild. One flat $250 covers any address in the lower 48, a box up to 24 x 24 x 24 in and 40 lb, and $5,000 of coverage.";
+const SEO_DESC="A prepaid UPS Ground shipping label you use to send your wood chipper catalytic converter to New England Supply House for rebuild. One flat $250 covers any address in the lower 48, a box up to 25 x 19 x 13 in and 20 lb, and up to $5,000 of coverage.";
 
 const BODY=`<div class="nesh-inbound-label">
+<p style="padding:12px 14px;border:2px solid #c96214;border-radius:8px;background-color:#fff8f2;"><strong>Size and weight limit, please read before you buy:</strong> your box must be no larger than <strong>25 x 19 x 13 inches</strong> and weigh no more than <strong>20 pounds</strong>, fully packed. A box over either limit will bring additional fees. Measure and weigh your packed box first.</p>
+
 <p><strong>This is a shipping label, not a part.</strong> You use it to send your unit <strong>to us</strong>. Buy it, we email you a prepaid UPS Ground label, you put it on the box, and your converter ships to our shop in Massachusetts for its rebuild. Nothing is mailed to you.</p>
 
-<p>One flat price, <strong>$250</strong>, from any address in the lower 48 states. No weighing, no zone pricing, no surprise at the UPS counter, where a box this size can run $300 or more at walk-in rates.</p>
+<p>One flat price, <strong>$250</strong>, from any address in the lower 48 states. No zone pricing, no surprise at the UPS counter, where a box this size can run $300 or more at walk-in rates.</p>
 
 <h2>What the $250 covers</h2>
 <ul>
 <li>A prepaid <strong>UPS Ground</strong> label from the shipping address on your order to New England Supply House.</li>
-<li>One box up to <strong>24 x 24 x 24 inches</strong> and <strong>40 pounds</strong>. That fits any wood chipper catalytic converter we rebuild (Bandit, Morbark, Vermeer, and others) with packing around it.</li>
-<li><strong>$5,000</strong> of coverage against loss or damage in transit.</li>
+<li>One box up to <strong>25 x 19 x 13 inches</strong> and no more than <strong>20 pounds</strong>, fully packed. Converters vary in size and weight, so measure and weigh yours fully packed before you buy. If it is over either limit, <a href="mailto:jason@newenglandsupplyhouse.com">email us</a> for a quote first. A box over either limit will bring additional fees.</li>
+<li>Up to <strong>$5,000</strong> of coverage against loss or damage in transit, when the box is well packed and handed to the UPS driver in person.</li>
 <li>Tracking, so you see it moving and we know when to expect it.</li>
 </ul>
 
@@ -47,7 +49,7 @@ const BODY=`<div class="nesh-inbound-label">
 <ol>
 <li>Add this label to your rebuild order. At checkout, use the address the box will ship <em>from</em> as your shipping address, and check that your email is correct.</li>
 <li>We email you the label as a PDF within <strong>1 business day</strong> (Monday to Friday).</li>
-<li>Box the converter, tape the label on, and drop it at any UPS location, or schedule a UPS pickup from your address (UPS charges its own pickup fee).</li>
+<li>Box the converter, staying within <strong>25 x 19 x 13 inches</strong> and <strong>20 pounds</strong>, and tape the label on. We book the UPS pickup at your address and email you the day. <strong>Hand the box to the UPS driver in person.</strong> Do not leave it outside, take it to a UPS Store or other drop-off location, or use a drop box, because that can void the coverage.</li>
 </ol>
 
 <h2>Packing the unit</h2>
