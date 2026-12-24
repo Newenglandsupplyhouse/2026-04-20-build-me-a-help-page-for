@@ -49,7 +49,7 @@ const BODY=`<div class="nesh-inbound-label">
 <ol>
 <li>Add this label to your rebuild order. At checkout, use the address the box will ship <em>from</em> as your shipping address, and check that your email is correct.</li>
 <li>We email you the label as a PDF within <strong>1 business day</strong> (Monday to Friday).</li>
-<li>Box the converter, staying within <strong>25 x 19 x 13 inches</strong> and <strong>20 pounds</strong>, and tape the label on. We book the UPS pickup at your address and email you the day. <strong>Hand the box to the UPS driver in person.</strong> Do not leave it outside, take it to a UPS Store or other drop-off location, or use a drop box, because that can void the coverage.</li>
+<li>Box the converter, staying within <strong>25 x 19 x 13 inches</strong> and <strong>20 pounds</strong>, and tape the label on. After you order, we will ask if you need a UPS pickup scheduled. <strong>Hand the box to a UPS driver in person.</strong> Do not leave it outside, take it to a UPS Store or other drop-off location, or use a drop box, because that can void the coverage.</li>
 </ol>
 
 <h2>Packing the unit</h2>
