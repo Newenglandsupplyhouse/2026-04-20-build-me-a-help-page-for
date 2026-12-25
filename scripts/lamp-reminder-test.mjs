@@ -89,6 +89,8 @@ assert.deepEqual(await R.lampReminderCancel("a".repeat(24), { what: "care" }), {
 assert.deepEqual(crmCalls.at(-1).body, { token: "a".repeat(24), what: "care" });                // filter reminders only
 await R.lampReminderCancel("a".repeat(24), { what: "everything" });
 assert.deepEqual(crmCalls.at(-1).body, { token: "a".repeat(24) });
+assert.deepEqual(await R.lampReminderCancel("a".repeat(24), { what: "buyer" }), { ok: true, what: "buyer" });
+assert.deepEqual(crmCalls.at(-1).body, { token: "a".repeat(24), what: "buyer" });               // every buyer reminder to that address
 
 // ---- the limit
 for (let i = 0; i < 20; i++) assert.equal(R.signupRejected("1.2.3.4", 1000 + i), false);

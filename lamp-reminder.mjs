@@ -113,11 +113,12 @@ export async function lampReminderSignup(body, { fetchImpl = fetch, crmFetch = f
   };
 }
 
-/** what = "care": stop only the filter reminders; the lamp reminder stays. */
+/** what = "care": stop only the filter reminders; the lamp reminder stays. "buyer": no more reminders about lamps or
+ * filters bought from us (the CRM stops them all for that address). */
 export async function lampReminderCancel(token, { fetchImpl = fetch, what = "" } = {}) {
   const t = String(token || "").trim();
   if (!TOKEN_RE.test(t)) return { ok: false };
-  const care = what === "care";
-  const r = await postCrm("lamp-reminder-cancel", care ? { token: t, what: "care" } : { token: t }, fetchImpl).catch(() => ({ ok: false }));
-  return care ? { ok: Boolean(r.ok), what: "care" } : { ok: Boolean(r.ok) };
+  const kind = what === "care" || what === "buyer" ? what : "";
+  const r = await postCrm("lamp-reminder-cancel", kind ? { token: t, what: kind } : { token: t }, fetchImpl).catch(() => ({ ok: false }));
+  return kind ? { ok: Boolean(r.ok), what: kind } : { ok: Boolean(r.ok) };
 }
