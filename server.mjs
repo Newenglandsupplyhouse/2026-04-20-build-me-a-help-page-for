@@ -2952,6 +2952,28 @@ async function handleLampReminder(request, response, requestUrl) {
   };
   if (request.method === "OPTIONS") { response.writeHead(204, pdpCorsHeaders(origin, true)); response.end(); return; }
   const cancel = requestUrl.pathname === "/api/lamp-reminder-cancel";
+  const page = (title, body) => {
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
+    response.end(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reminders</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;line-height:1.5;color:#14161f">
+<h1 style="font-size:22px">${title}</h1>
+${body}
+<p><a href="https://newenglandsupplyhouse.com" style="color:#274a70">New England Supply House</a></p></body></html>`);
+  };
+  // Buyer reminders (one per lamp or filter bought from us): the email's link asks first, because mail link
+  // checkers open links; the button (a form POST with page=1) stops them. A mail client's one-click POST has no page=1.
+  if (cancel && requestUrl.searchParams.get("what") === "buyer" && (request.method === "GET" || requestUrl.searchParams.get("page") === "1")) {
+    const t = String(requestUrl.searchParams.get("t") || "");
+    if (request.method === "GET") {
+      const action = `/api/lamp-reminder-cancel?t=${encodeURIComponent(t)}&what=buyer&page=1`.replace(/"/g, "");
+      page("Stop reminders about lamps and filters you buy from us?", `<p>We send one email per lamp or filter, when it may be time to replace it.</p>
+<form method="post" action="${action}"><button type="submit" style="font:inherit;padding:10px 18px;border:0;border-radius:6px;background:#274a70;color:#fff;cursor:pointer">Stop them</button></form>`);
+      return;
+    }
+    const r = await lampReminderCancel(t, { what: "buyer" });
+    page(r.ok ? "Done." : "We couldn't find that reminder.", r.ok ? "<p>You won't get these reminders any more.</p>" : "<p>It may already be stopped.</p>");
+    return;
+  }
   if (cancel && request.method === "GET") {
     const what = requestUrl.searchParams.get("what") === "care" ? "care" : "";
     const r = await lampReminderCancel(requestUrl.searchParams.get("t"), { what });
@@ -2971,7 +2993,7 @@ async function handleLampReminder(request, response, requestUrl) {
       let t = requestUrl.searchParams.get("t");
       let what = requestUrl.searchParams.get("what");
       if (!t) { const body = await readJsonBody(request, 2 * 1024).catch(() => ({})); t = body.t; what = what || body.what; }
-      reply(200, await lampReminderCancel(t, { what: what === "care" ? "care" : "" }));
+      reply(200, await lampReminderCancel(t, { what: what === "care" || what === "buyer" ? what : "" }));
       return;
     }
     const ip = (request.headers["x-forwarded-for"] || "").split(",")[0].trim() || request.socket.remoteAddress || "unknown";
