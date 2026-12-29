@@ -1,7 +1,7 @@
 // Offline checks for the in-chat product card (product-card.mjs). Run from scripts/:
 // node product-card-test.mjs
 import assert from "node:assert/strict";
-import { isExactAsk, replyIsPlainYes, safeDescription, cardFrom, crossRefsOf, productCardOffer, productCardOn } from "../product-card.mjs";
+import { isExactAsk, replyIsPlainYes, safeDescription, cardFrom, crossRefsOf, productCardOffer, productCardOn, earlyCardOffer } from "../product-card.mjs";
 
 let n = 0;
 const ok = (name) => { n += 1; console.log(`ok ${n} - ${name}`); };
@@ -97,5 +97,24 @@ const yes = `We carry the **Vent-Rite 31 Convector and Riser Vent**. It's in sto
   assert.equal(await productCardOffer(said("vent rite 31"), "No link.", "hvac", {}, lookup), null);
   assert.equal(productCardOn({}), true);
   ok("offer: one listing, exact, plain yes; off switches work");
+}
+
+// 6. The early look: shown before the answer, so the rule is stricter.
+{
+  const other = vent({ handle: "vent-rite-33", title: "Vent-Rite 33 Convector Vent", onlineStoreUrl: url("vent-rite-33"), tags: [], variants: { nodes: [{ id: "gid://shopify/ProductVariant/1", sku: "4942", barcode: "", availableForSale: true, price: { amount: "40.00" }, compareAtPrice: null }] } });
+  const lookup = async (h) => (h === vent().handle ? vent() : h === other.handle ? other : null);
+  const found = [other.handle, vent().handle, "gone"];
+  assert.equal((await earlyCardOffer(said("vent rite 31"), found, "hvac", {}, lookup)).handle, vent().handle);
+  assert.equal((await earlyCardOffer(said("4941"), found, "hvac", {}, lookup)).handle, vent().handle, "SKU");
+  assert.equal(await earlyCardOffer(said("vent rite 31", "is the wiring similar"), found, "hvac", {}, lookup), null, "latest message only");
+  assert.equal(await earlyCardOffer(said("steam vent for a radiator"), found, "hvac", {}, lookup), null, "not the customer's words");
+  assert.equal(await earlyCardOffer(said("4941 or 4942"), found, "hvac", {}, lookup), null, "two listings match");
+  assert.equal(await earlyCardOffer([{ role: "user", content: "vent rite 31", images: ["data:image/png;base64,x"] }], found, "hvac", {}, lookup), null, "a photo message");
+  assert.equal(await earlyCardOffer(said("vent rite 31"), found, "hvac", {}, async (h) => (h === vent().handle ? vent({ availableForSale: false }) : null)), null, "sold out");
+  assert.equal(await earlyCardOffer(said("vent rite 31"), found, "help", {}, lookup), null);
+  assert.equal(await earlyCardOffer(said("vent rite 31"), found, "hvac", { EARLY_CARD: "off" }, lookup), null);
+  assert.equal(await earlyCardOffer(said("vent rite 31"), found, "hvac", { PRODUCT_CARD: "off" }, lookup), null);
+  assert.equal(await earlyCardOffer(said("vent rite 31"), [], "hvac", {}, lookup), null);
+  ok("early look: latest message only, exactly one match, in stock; off switches work");
 }
 console.log(`\n${n} checks passed`);

@@ -246,3 +246,27 @@ export async function productCardOffer(conversation, reply, tool, env = process.
   if (!isExactAsk(conversation, withRefs)) return null;
   return cardFrom(product, tool, outOfStockReadIn(conversation));
 }
+
+// ---- the early look ----------------------------------------------------------------
+// Jason, 2026-12-29: show the matched listing as soon as the catalog search finds it, while
+// the answer is still being checked. Stricter than the card itself, since no reply exists yet:
+// the customer's LATEST message alone must be the listing (its SKU, barcode, a cross-reference
+// number, or its title), exactly one of the first listings the search returned may match, and
+// it must pass the card's own rule (in stock, one option, a price). The page shows it without
+// "Add to cart" and takes it away unless the finished answer gives the card for the same part.
+// Off switch: EARLY_CARD=off (PRODUCT_CARD=off and BUY_BUTTON=off turn it off too).
+const EARLY_LOOKUPS = 5;
+export const earlyCardOn = (env = process.env) =>
+  productCardOn(env) && String(env.EARLY_CARD || "").trim().toLowerCase() !== "off";
+
+export async function earlyCardOffer(conversation, handles, tool, env = process.env, lookup = lookupListing) {
+  if (!earlyCardOn(env) || !buyTools.has(tool)) return null;
+  const latest = [...(conversation || [])].reverse().find((m) => m && m.role === "user");
+  const text = latest && typeof latest.content === "string" && !(Array.isArray(latest.images) && latest.images.length) ? latest.content : "";
+  if (!text) return null;
+  const tryHandles = [...new Set((handles || []).filter((h) => HANDLE.test(String(h || ""))))].slice(0, EARLY_LOOKUPS);
+  const listings = await Promise.all(tryHandles.map((h) => lookup(h, env).catch(() => null)));
+  const exact = listings.filter((p) => p && p.handle && isExactAsk([{ role: "user", content: text }], { ...p, crossRefs: crossRefsOf(p, 60) }));
+  if (exact.length !== 1) return null;
+  return cardFrom(exact[0], tool, outOfStockReadIn(conversation));
+}

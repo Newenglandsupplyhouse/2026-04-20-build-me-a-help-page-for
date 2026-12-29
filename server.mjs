@@ -15,7 +15,7 @@ import {
   workerAuthorized, claimPhotoJob, finishPhotoJob, photoMessage, photoSummary, withoutPhotoButton
 } from "./photo-request.mjs";
 import { buyOffer, buyTapTitle, buyButtonOn, buyTools } from "./buy-button.mjs";
-import { productCardOffer } from "./product-card.mjs";
+import { productCardOffer, earlyCardOffer } from "./product-card.mjs";
 import { PDP_PATHS, PDP_CHECK_PATH, pdpCorsHeaders, pdpOriginRefused, pdpStockCheck, pdpStockAlert, pdpReading } from "./pdp-stock.mjs";
 import { readCustomerLinks, normalizeLink } from "./link-reader.mjs";
 import { readCustomerPhotos, photoSearchText, photoContextNote, photoLogNote } from "./photo-reader.mjs";
@@ -2468,6 +2468,13 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
   const shopifyContext = isHelp
     ? await getFaqContext(conversation)
     : await getShopifyProductContext(conversation, { tool: options.tool, photoRead });
+  // The early look (product-card.mjs earlyCardOffer): the first search found the customer's exact
+  // part, so the page can show it while the answer is written. Never waited on; changes no answer.
+  if (!isHelp && typeof options.onFound === "function" && shopifyContext?.handles?.length) {
+    earlyCardOffer(conversation, shopifyContext.handles, options.tool || "hvac")
+      .then((card) => { if (card) options.onFound(card); })
+      .catch(() => {});
+  }
   // A stock question: point the customer at the live-check button instead of letting the
   // model imply it checked anything. Only on these turns, so every other answer is unchanged.
   if (!isHelp && isStockAsk(getLatestUserMessage(conversation))) {
@@ -3505,6 +3512,7 @@ const server = createServer(async (request, response) => {
     // and to the first words on a streamed answer. Logged only; nothing here changes an answer.
     const startedAt = Date.now();
     let firstWordAt = 0;
+    let earlyNote = ""; // " [early-card <handle> at 0.9]" when the early look was shown
     const waitNote = () => answerTimeNote(startedAt, firstWordAt, Date.now());
     try {
       // The body carries the tool, but it is read after the rate-limit check below,
@@ -3628,7 +3636,13 @@ const server = createServer(async (request, response) => {
       const openAIResponse = list
         ? { usedSources: ["the projector list lookup"], payload: { output: [], output_text: list.text }, catalog: { query: "projector list", handles: list.handles }, photoRead: null }
         : await createOpenAIResponse(conversation, cfg, wantsStream
-        ? { onDelta: (text) => { if (!firstWordAt) firstWordAt = Date.now(); sse("delta", { text }); }, onStatus: (text) => sse("status", { text }), signal: abort.signal, tool, guides, openedGuides }
+        ? { onDelta: (text) => { if (!firstWordAt) firstWordAt = Date.now(); sse("delta", { text }); }, onStatus: (text) => sse("status", { text }), signal: abort.signal, tool, guides, openedGuides,
+            // Only before the first words: once the reply is on screen it says what we have.
+            onFound: (card) => {
+              if (firstWordAt || earlyNote || response.writableEnded) return;
+              earlyNote = ` [early-card ${card.handle} at ${((Date.now() - startedAt) / 1000).toFixed(1)}]`;
+              sse("found", { card });
+            } }
         : { tool, guides, openedGuides });
       const usedSources = [
         ...openAIResponse.usedSources,
@@ -3745,11 +3759,11 @@ const server = createServer(async (request, response) => {
         sendJson(response, 200, result, origin);
       }
       const waited = waitNote();
-      console.log(`finder (${tool}): answered${waited.replace(/[[\]]/g, "")}`);
+      console.log(`finder (${tool}): answered${`${waited}${earlyNote}`.replace(/[[\]]/g, "")}`);
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
         // The wait goes right after the sources: the CRM keeps the first 300 characters of this note.
-        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${earlyNote}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
