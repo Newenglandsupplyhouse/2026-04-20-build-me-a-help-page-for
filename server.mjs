@@ -2755,6 +2755,14 @@ function tapRejected(ip) {
   return cur.n > 60;
 }
 
+// " [secs 12.4 first 3.1]": how long an answer took, and when its first words reached the
+// customer (streamed answers only). Kept in the CRM row's used_tools note and the server log.
+function answerTimeNote(startedAt, firstWordAt, endedAt) {
+  const secs = (ms) => (Math.max(0, ms) / 1000).toFixed(1);
+  const first = firstWordAt && firstWordAt >= startedAt ? ` first ${secs(firstWordAt - startedAt)}` : "";
+  return ` [secs ${secs(endedAt - startedAt)}${first}]`;
+}
+
 // Fire-and-forget: record a completed Parts Finder Q&A turn in the NESH CRM (chat_logs).
 // Never blocks or affects the customer's reply; silently no-ops if CRM_CHATLOG_SECRET is unset.
 function logChatToCrm(conversation, reply, usedTools, documents, sessionId, tool = "hvac", catalog = null, photoRead = null) {
@@ -3493,6 +3501,11 @@ const server = createServer(async (request, response) => {
     let tool = "hvac";
     // What the customer asked, kept so that an answer that fails can still be logged.
     let asked = null;
+    // How long the customer waited (2026-12-29): from the request arriving to the full answer,
+    // and to the first words on a streamed answer. Logged only; nothing here changes an answer.
+    const startedAt = Date.now();
+    let firstWordAt = 0;
+    const waitNote = () => answerTimeNote(startedAt, firstWordAt, Date.now());
     try {
       // The body carries the tool, but it is read after the rate-limit check below,
       // which needs a config first. Peek at the query string so /api/chat?tool=lamp
@@ -3615,7 +3628,7 @@ const server = createServer(async (request, response) => {
       const openAIResponse = list
         ? { usedSources: ["the projector list lookup"], payload: { output: [], output_text: list.text }, catalog: { query: "projector list", handles: list.handles }, photoRead: null }
         : await createOpenAIResponse(conversation, cfg, wantsStream
-        ? { onDelta: (text) => sse("delta", { text }), onStatus: (text) => sse("status", { text }), signal: abort.signal, tool, guides, openedGuides }
+        ? { onDelta: (text) => { if (!firstWordAt) firstWordAt = Date.now(); sse("delta", { text }); }, onStatus: (text) => sse("status", { text }), signal: abort.signal, tool, guides, openedGuides }
         : { tool, guides, openedGuides });
       const usedSources = [
         ...openAIResponse.usedSources,
@@ -3731,9 +3744,12 @@ const server = createServer(async (request, response) => {
       } else {
         sendJson(response, 200, result, origin);
       }
+      const waited = waitNote();
+      console.log(`finder (${tool}): answered${waited.replace(/[[\]]/g, "")}`);
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
-        logChatToCrm(conversation, finalReply, `${usedSources}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        // The wait goes right after the sources: the CRM keeps the first 300 characters of this note.
+        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
@@ -3742,13 +3758,13 @@ const server = createServer(async (request, response) => {
         if (!response.writableEnded) response.end();
         return;
       }
-      console.error(`chat failed (${tool}): ${error.message}`);
+      console.error(`chat failed (${tool}): ${error.message}${waitNote()}`);
       // A failed answer is logged too (2026-12-20), so the CRM's email and alert for each
       // finished chat show a customer who got an error. The "[Finder error]" label keeps the
       // row out of the question counts, the gap report and the overnight auto-fix.
       if (asked && !String(asked.sessionId || "").startsWith("TEST-")) {
         logChatToCrm([{ role: "user", content: `[Finder error] ${getLatestUserMessage(asked.conversation)}` }],
-          `The finder could not answer: ${String(error.message || error).slice(0, 300)}`, "error", [], asked.sessionId, tool, null);
+          `The finder could not answer: ${String(error.message || error).slice(0, 300)}`, `error${waitNote()}`, [], asked.sessionId, tool, null);
       }
       if (sseOpen) {
         sse("error", { error: error.message });
