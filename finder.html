@@ -525,14 +525,16 @@
           keepalive: true
         }).catch(() => {});
       }
-      function offerCard(bubble, card) {
-        if (!bubble || !card || !card.handle || !CART_ADD.test(card.cart || "")) return;
-        const msg = bubble.closest(".msg");
-        if (!msg) return;
+      // pending = the early look (2026-12-29): the catalog search found the customer's exact part
+      // and the answer is still being checked. One photo, title, price; no "Add to cart" and no
+      // description until the finished answer confirms it (the server sends the card again).
+      function buildCard(card, pending) {
+        if (!card || !card.handle || !CART_ADD.test(card.cart || "")) return null;
         const wrap = document.createElement("div");
         wrap.className = "product-card";
+        wrap.dataset.handle = card.handle;
         const photos = (Array.isArray(card.images) ? card.images : [])
-          .filter((i) => i && /^https:\/\/cdn\.shopify\.com\//.test(i.url || ""));
+          .filter((i) => i && /^https:\/\/cdn\.shopify\.com\//.test(i.url || "")).slice(0, pending ? 1 : 99);
         const refs = Array.isArray(card.crossRefs) ? card.crossRefs.filter((r) => typeof r === "string") : [];
         const page = tagStoreLink(escapeHtml(String(card.url || "")));
         wrap.innerHTML =
@@ -547,15 +549,17 @@
           + `<h3 class="product-card__title">${escapeHtml(String(card.title || ""))}</h3>`
           + `<div class="product-card__price">${escapeHtml(String(card.price || ""))}${card.was ? `<s>${escapeHtml(String(card.was))}</s>` : ""}</div>`
           + `<div class="product-card__meta"><b>In stock</b>${card.sku ? ` · SKU ${escapeHtml(String(card.sku))}` : ""}${card.type ? ` · ${escapeHtml(String(card.type))}` : ""}</div>`
-          + `<a class="product-card__buy" target="_blank" rel="noopener">Add to cart</a>`
-          + (card.descriptionHtml ? `<div class="product-card__desc">${card.descriptionHtml}</div>` : "")
-          + (refs.length ? `<div class="product-card__refs">Also listed under: ${refs.join(", ")}</div>` : "")
+          + (pending ? `<div class="product-card__meta">Checking the details…</div>` : `<a class="product-card__buy" target="_blank" rel="noopener">Add to cart</a>`)
+          + (!pending && card.descriptionHtml ? `<div class="product-card__desc">${card.descriptionHtml}</div>` : "")
+          + (!pending && refs.length ? `<div class="product-card__refs">Also listed under: ${refs.join(", ")}</div>` : "")
           + `<div class="product-card__more"><a href="${page}" target="_blank" rel="noopener">Open the full product page</a></div>`
           + `</div>`;
         const buy = wrap.querySelector(".product-card__buy");
-        buy.href = card.cart;
-        buy.setAttribute("aria-label", "Add to cart: " + (card.title || card.handle));
-        buy.addEventListener("click", () => logBuyTap(card.handle));
+        if (buy) {
+          buy.href = card.cart;
+          buy.setAttribute("aria-label", "Add to cart: " + (card.title || card.handle));
+          buy.addEventListener("click", () => logBuyTap(card.handle));
+        }
         const strip = wrap.querySelector(".product-card__photos");
         const count = wrap.querySelector(".product-card__count");
         if (strip && count) {
@@ -576,6 +580,12 @@
           if (next) next.addEventListener("click", () => show(where() + 1));
           thumbs.forEach((t, n) => t.addEventListener("click", () => show(n + 1)));
         }
+        return wrap;
+      }
+      function offerCard(bubble, card) {
+        const msg = bubble && bubble.closest(".msg");
+        const wrap = msg && buildCard(card, false);
+        if (!wrap) return;
         msg.insertAdjacentElement("afterend", wrap);
         // The card is tall: leave the reply at the top of the screen, not the card's last line.
         // The buttons added after it must not pull the screen back down.
@@ -1241,6 +1251,7 @@
           let gapOffer = false;
           let streamError = "";
           let repaint = null;
+          let earlyCard = null; // the early look at the customer's exact part, above the reply
 
           const paint = () => {
             repaint = null;
@@ -1263,6 +1274,16 @@
                 if (!repaint) repaint = setTimeout(paint, 60);
               } else if (name === "status" && data && typeof data.text === "string") {
                 if (!bubble) setTypingNote(typingEl, data.text.slice(0, 80));
+              } else if (name === "found" && data && data.card) {
+                // The catalog search found the exact part before the answer is written: show it now.
+                const early = !bubble && !earlyCard ? buildCard(data.card, true) : null;
+                if (early) {
+                  earlyCard = document.createElement("div");
+                  earlyCard.className = "col";
+                  earlyCard.appendChild(early);
+                  typingEl.insertAdjacentElement("beforebegin", earlyCard);
+                  scrollToBottom();
+                }
               } else if (name === "done" && data) {
                 finalReply = data.reply || "";
                 stockOffer = data.stockCheck || null;
@@ -1282,6 +1303,14 @@
 
           if (repaint) { clearTimeout(repaint); }
           typingEl.remove();
+          // The finished answer decides. It confirmed the same part: the early look becomes the
+          // full card where it stands. Anything else: the early look goes, the answer speaks.
+          if (earlyCard) {
+            const shown = earlyCard.querySelector(".product-card");
+            const full = finalReply && cardOffer && shown && cardOffer.handle === shown.dataset.handle ? buildCard(cardOffer, false) : null;
+            if (full) { shown.replaceWith(full); cardOffer = null; }
+            else earlyCard.remove();
+          }
 
           // The server's final reply is authoritative — it carries the document block
           // that code appends after the prose, which never came through as deltas.
