@@ -28,6 +28,7 @@ import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntry } from "./cross-reference.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
+import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitShop, unitStats } from "./unit-shop.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
@@ -3365,6 +3366,25 @@ const server = createServer(async (request, response) => {
 
     // Many manuals at once, each with its text already read: { docs: [{ id, filename, url, bytes, text }] }.
     // This is how the library was filled from the old one, and how any later bulk load goes in.
+    // Shop by Model's private data file (unit-shop.mjs). Body of the POST is the gzipped file itself.
+    if (requestUrl.pathname === "/admin/api/unit-data") {
+      try {
+        if (request.method === "POST") {
+          const chunks = []; let size = 0;
+          for await (const chunk of request) { size += chunk.length; if (size > 60 * 1048576) throw new Error("File too large."); chunks.push(chunk); }
+          sendJson(response, 200, { ok: true, ...saveUnitData(Buffer.concat(chunks)) }, origin);
+        } else if (request.method === "DELETE") {
+          removeUnitData();
+          sendJson(response, 200, { ok: true, on: false }, origin);
+        } else {
+          sendJson(response, 200, unitStats(), origin);
+        }
+      } catch (error) {
+        sendJson(response, 400, { error: error.message }, origin);
+      }
+      return;
+    }
+
     if (requestUrl.pathname === "/admin/api/kb/import" && request.method === "POST") {
       try {
         const { docs } = await readJsonBody(request);
@@ -3495,6 +3515,17 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  // Shop by Model (unit-shop.mjs): the brand tiles, the model box and its suggestions. Empty when the feature is off.
+  if (request.method === "GET" && requestUrl.pathname.startsWith("/api/unit/")) {
+    const shop = unitShop();
+    const q = String(requestUrl.searchParams.get("q") || "").slice(0, 80);
+    if (requestUrl.pathname === "/api/unit/brands") sendJson(response, 200, { brands: shop ? shop.brands : [] }, origin);
+    else if (requestUrl.pathname === "/api/unit/suggest") sendJson(response, 200, { models: shop ? shop.engine.suggest(q) : [] }, origin);
+    else if (requestUrl.pathname === "/api/unit/models") sendJson(response, 200, shop ? shop.engine.brandModels(String(requestUrl.searchParams.get("brand") || "").slice(0, 80), q) : { models: [] }, origin);
+    else sendJson(response, 404, { error: "Not found" }, origin);
+    return;
+  }
+
   if (request.method === "POST" && requestUrl.pathname === "/api/chat") {
     // Declared outside the try so the catch below knows whether headers already went
     // out — once the stream is open a failure has to be reported as an SSE event, not
@@ -3595,6 +3626,37 @@ const server = createServer(async (request, response) => {
       const documentsPromise = wantsDocuments
         ? findManuals(docQuery).catch(() => [])
         : Promise.resolve([]);
+
+      // Shop by Model (unit-shop.mjs): a model number, or a part asked for a unit already picked, is
+      // looked up in our own unit lists and answered with no model call. Exact matches only, and only
+      // for a unit we hold a list for (liveUnitAnswer); when the lookup has nothing to say (null) the question goes on to the usual answer below. A photo
+      // takes the usual path too, unless it came from the "Snap the rating plate" button.
+      const lastTurn = conversation[conversation.length - 1];
+      const hasPhoto = Array.isArray(lastTurn?.images) && lastTurn.images.length > 0;
+      const shop = tool === "hvac" && lastTurn?.role === "user" && typeof lastTurn.content === "string" && (!hasPhoto || lastTurn.content.trim() === PLATE_TEXT) ? unitShop() : null;
+      if (shop) {
+        const askedUnit = parsed.unit && typeof parsed.unit === "object" ? { brand: String(parsed.unit.brand || "").slice(0, 80), model: String(parsed.unit.model || "").slice(0, 80) } : null;
+        let found = null;
+        try {
+          const photo = hasPhoto ? await readPlate(lastTurn.images) : null;
+          if (!hasPhoto) found = liveUnitAnswer(shop, { text: lastTurn.content.slice(0, 600), unit: askedUnit });
+          else if (photo && photo.kind !== "other") found = liveUnitAnswer(shop, { text: "", photo, unit: askedUnit });
+        } catch (error) { console.error("unit-shop: lookup failed:", error.message); }
+        if (found && found.reply) {
+          const before = found.list?.parts?.length || 0;
+          const list = found.list ? await fillFromStore(found.list) : null;
+          // the sentence was written from the file's count; the list below it is what the store has now
+          const reply = list && list.parts.length !== before
+            ? found.reply.replace(new RegExp(`\\b${before} parts?\\b`), `${list.parts.length} part${list.parts.length === 1 ? "" : "s"}`)
+            : found.reply;
+          sendJson(response, 200, { reply, list: list && list.parts.length ? list : null, unit: found.unit || null, usedTools: "the unit parts lists", documents: [] }, origin);
+          if (!String(parsed.sessionId || "").startsWith("TEST-")) {
+            const shown = list?.parts?.length ? ` [unit list: ${list.title || ""}, ${list.parts.length} parts${list.live ? "" : ", store not reached"}]` : "";
+            logChatToCrm(conversation, reply + shown, `the unit parts lists${waitNote()}`, [], parsed.sessionId, tool, list ? { query: "unit list", handles: list.parts.slice(0, 20).map((p) => p.handle) } : null, null);
+          }
+          return;
+        }
+      }
 
       // Nothing is written to the socket until the headers below, so rate-limit and
       // validation rejections above still answer with ordinary JSON.
