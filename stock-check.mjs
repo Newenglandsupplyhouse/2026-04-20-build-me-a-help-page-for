@@ -229,9 +229,9 @@ export const ALERT_ASK = alertAsk(1, true);
 // More on the way: an out-of-stock reading can carry what the supplier has on order
 // ([{ quantity, date: "YYYY-MM-DD" }]). The customer hears the earliest date still ahead,
 // worded as an estimate, and the email ask that follows covers "tell me when it arrives".
-// Off unless STOCK_ON_ORDER_NOTE=on: Jason signs off the wording first.
+// Wording signed off by Jason 2026-12-30. STOCK_ON_ORDER_NOTE=off turns the line off.
 export function onOrderNote(row, env = process.env, today = new Date()) {
-  if (String(env.STOCK_ON_ORDER_NOTE || "").toLowerCase() !== "on") return "";
+  if (String(env.STOCK_ON_ORDER_NOTE || "").toLowerCase() === "off") return "";
   if (row.state !== "out_of_stock" || !Array.isArray(row.onOrder)) return "";
   const todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(today);
   const next = row.onOrder
