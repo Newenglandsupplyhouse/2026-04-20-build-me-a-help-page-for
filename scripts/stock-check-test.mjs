@@ -260,12 +260,12 @@ console.log(`\n${n} checks passed`);
 
   const today = new Date("2026-12-30T20:00:00Z");
   const out = third({ state: "out_of_stock", onHand: 0, onOrder: [{ quantity: 20, date: "2026-12-18" }, { quantity: 20, date: "2027-01-07" }, { quantity: 5, date: "2027-02-02" }] });
-  assert.equal(onOrderNote(out, {}, today), "");
-  const note = onOrderNote(out, { STOCK_ON_ORDER_NOTE: "on" }, today);
+  assert.equal(onOrderNote(out, { STOCK_ON_ORDER_NOTE: "off" }, today), "");
+  const note = onOrderNote(out, {}, today);
   assert.equal(note, "More are on order. The next ones are expected around January 7. That date is an estimate, not a promise.");
-  assert.equal(onOrderNote(third({ state: "out_of_stock", onOrder: [{ quantity: 20, date: "2026-12-18" }] }), { STOCK_ON_ORDER_NOTE: "on" }, today), "");
-  assert.equal(onOrderNote(third({ onOrder: out.onOrder }), { STOCK_ON_ORDER_NOTE: "on" }, today), "");
-  const offMsg = stockCheckMessage([out], {});
+  assert.equal(onOrderNote(third({ state: "out_of_stock", onOrder: [{ quantity: 20, date: "2026-12-18" }] }), {}, today), "");
+  assert.equal(onOrderNote(third({ onOrder: out.onOrder }), {}, today), "");
+  const offMsg = stockCheckMessage([out], { STOCK_ON_ORDER_NOTE: "off" });
   assert.ok(!/on order/i.test(offMsg) && offMsg.includes(ALERT_ASK), offMsg);
-  ok("the on-order line is off by default, names only a date still ahead, and never shows on an in-stock part");
+  ok("the on-order line can be switched off, names only a date still ahead, and never shows on an in-stock part");
 }
