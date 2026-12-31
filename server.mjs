@@ -1910,6 +1910,8 @@ async function getShopifyProductContext(conversation, options = {}) {
 
     // A unit's model number and nothing else, and no listing names it: offer the kinds of
     // part we do list for that brand, as tap-to-answer buttons, instead of a dead end.
+    // Jason, 2026-12-31: always link the closest parts too. This note used to forbid any link, so
+    // "Rheem PROG50S-32P" got none while "PROG50S-32P" alone got five.
     if (hasCode && !saysWhatKind && !base.handles.length) {
       const probes = await Promise.all(MODEL_NUMBER_PART_TYPES.map(async ([type, marks]) => {
         const found = await searchProductContext(conversation, { ...options, message: `${brand} ${type}` }).catch(() => null);
@@ -1917,7 +1919,7 @@ async function getShopifyProductContext(conversation, options = {}) {
       }));
       const choices = probes.filter(Boolean).slice(0, 4);
       if (choices.length < 2) return base;
-      const note = `Note: the customer's equipment is ${brand}, and the number they gave may be the model number of the unit rather than a part number. We list parts by part number, not by unit model. Say in one sentence that we do not list that number as a part, then ask which part of their ${brand} unit they need, and end the reply with exactly this line:\nOptions: ${choices.join(" | ")}\nDo not name or link any product in this reply, and do not offer to look the part up, source it or have someone contact them.`;
+      const note = `Note: the customer's equipment is ${brand}, and the number they gave may be the model number of the unit rather than a part number. We list parts by part number, not by unit model. Say in one sentence that we do not list that number.\nThen show what we do carry. If you have the search_catalog tool, work out what kind of unit it is (furnace, water heater, air handler, boiler) and search for ${brand} parts for that kind of unit. Show the closest ones, up to 5 with in-stock ones first, each as its own bullet with its name, price and link. Say once that none of them is confirmed for this model, and to check the number and rating on the old part before ordering. Leave out parts made for a different kind of unit or fuel. If you cannot search, cannot tell what kind of unit it is, or find no such parts, name and link no product.\nLast, ask which part of their ${brand} unit they need, and end the reply with this line (leave out any choice that kind of unit does not have):\nOptions: ${choices.join(" | ")}\nDo not offer to look the part up, source it or have someone contact them.`;
       return { ...base, text: `${base.text}\n${note}` };
     }
   } catch {
