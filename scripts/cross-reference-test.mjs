@@ -94,6 +94,10 @@ const entry = (fields) => validateEntry({ handle: "acme-99z71-pressure-switch", 
   assert.match(note, /checking it against the old part/);
   const same = crossReferenceNote([{ entry: entry({ number: "Q2VA-7116", relation: "same" }), asked: "q2va 7116", listing }]);
   assert.ok(same.includes("Q2VA-7116 is the same part as the part in the listing below"));
+  const suggested = crossReferenceNote([{ entry: entry({ number: "0130Q00006", relation: "suggested", ours: "Acme 99Z71", what: "Other-brand furnace control" }), asked: "0130Q00006", listing }]);
+  assert.ok(suggested.includes("0130Q00006 (Other-brand furnace control) has this maker-suggested replacement: Acme 99Z71."));
+  assert.ok(suggested.includes('"The Acme 99Z71 is listed by its maker as a suggested replacement for the 0130Q00006, and we carry it."'));
+  assert.ok(!suggested.includes("was replaced by Acme"), "another maker's number is never said to have been replaced");
   assert.equal(crossReferenceNote([]), "", "no match, no note: the prompt is what it was");
   ok("the note carries the listing and the sentence, and nothing about where the match came from");
 }
