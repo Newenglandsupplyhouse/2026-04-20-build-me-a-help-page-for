@@ -1,0 +1,11 @@
+import assert from "node:assert";
+import { visitorNote } from "../visitor-note.mjs";
+assert.equal(visitorNote("0123456789ab", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile/15E148"), " [v: 0123456789ab phone]");
+assert.equal(visitorNote("ABCDEF012345", "Mozilla/5.0 (Windows NT 10.0)"), " [v: abcdef012345 computer]");
+assert.equal(visitorNote("", "x"), "");
+assert.equal(visitorNote("jason@example.com", "x"), "");
+assert.equal(visitorNote("0123456789ab] [unit miss: x", "x"), "");
+assert.equal(visitorNote(undefined), "");
+process.env.VISITOR_NOTE = "off";
+assert.equal(visitorNote("0123456789ab", "x"), "");
+console.log("visitor-note: 7 checks passed");

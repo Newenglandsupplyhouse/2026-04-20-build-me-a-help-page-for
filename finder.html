@@ -463,6 +463,13 @@
       // Its chats are logged under an OURS- id, so our own tests can be told from shoppers in the use counts.
       const OURS_KEY = "nesh_ours";
       const isOurs = () => { try { return localStorage.getItem(OURS_KEY) === "1"; } catch { return false; } };
+      // A random number kept in this browser, sent with each chat so our own use report can tell a returning
+      // visitor from a new one. It is not a name, email or address, and it is read by nothing but our own server.
+      const visitor = (() => { try {
+        let v = localStorage.getItem("nesh_vid");
+        if (!/^[a-f0-9]{12}$/.test(v || "")) { v = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join(""); localStorage.setItem("nesh_vid", v); }
+        return v;
+      } catch { return ""; } })();
       let sessionId = (isTest ? "TEST-" : isOurs() ? "OURS-" : "") + ((window.crypto && crypto.randomUUID)
         ? crypto.randomUUID()
         : `s-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -1326,7 +1333,7 @@
               "Content-Type": "application/json",
               "Accept": canStream ? "text/event-stream" : "application/json"
             },
-            body: JSON.stringify({ conversation, sessionId, stream: canStream, tool: finderTool, openedGuides, unit: activeUnit })
+            body: JSON.stringify({ conversation, sessionId, visitor, stream: canStream, tool: finderTool, openedGuides, unit: activeUnit })
           });
 
           const streaming = res.ok
