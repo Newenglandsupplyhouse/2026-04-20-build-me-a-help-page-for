@@ -1,7 +1,7 @@
 // node scripts/unit-miss-test.mjs : the log note for a model lookup the lists could not answer.
 import assert from "node:assert/strict";
 process.env.SHOPIFY_STORE_DOMAIN ||= "fake.example"; process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN ||= "x";
-const { unitMissNote } = await import("../unit-shop.mjs");
+const { unitMissNote } = await import("../unit-miss.mjs");
 const shop = (answer) => ({ withList: new Set(["lennox/G20Q34E100"]), engine: { answer, brandIn: (t) => ["rheem", "lennox"].find((b) => String(t).toLowerCase().includes(b)) || "" } });
 let calls = 0;
 // a plain part number, no brand, no unit picked: never looked at, never noted

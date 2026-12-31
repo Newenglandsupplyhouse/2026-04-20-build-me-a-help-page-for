@@ -28,7 +28,8 @@ import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntry } from "./cross-reference.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
-import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitMissNote, unitShop, unitStats } from "./unit-shop.mjs";
+import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitShop, unitStats } from "./unit-shop.mjs";
+import { unitMissNote } from "./unit-miss.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
