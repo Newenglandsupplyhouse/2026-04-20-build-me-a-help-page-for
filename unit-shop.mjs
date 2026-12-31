@@ -33,6 +33,8 @@ export function unitShop(env = process.env) {
   try { st = fs.statSync(UNIT_DATA_FILE); } catch { state = null; stamp = ""; return null; }
   const now = `${st.size}:${st.mtimeMs}`;
   if (now !== stamp) {
+    // Let go of the old lists first. Holding the old and the new copy at once ran the server out of memory (2026-12-31).
+    state = null;
     try {
       const data = check(JSON.parse(zlib.gunzipSync(fs.readFileSync(UNIT_DATA_FILE)).toString("utf8")));
       const withList = new Set(data.models.filter((m) => m[3] >= 0).map((m) => `${m[0]}/${norm(m[1])}`));
@@ -67,12 +69,14 @@ export function liveUnitAnswer(shop, { text = "", photo = null, unit = null } = 
 
 // A new upload replaces the file in one step, and only after it has been read back whole.
 export function saveUnitData(gz) {
-  const data = check(JSON.parse(zlib.gunzipSync(gz).toString("utf8")));
+  // The loaded copy is dropped before the upload is read, so the two are never in memory together. If the upload
+  // turns out to be bad, the file on disk is untouched and is simply read again on the next question.
+  state = null; stamp = "";
+  const stats = unitStats(check(JSON.parse(zlib.gunzipSync(gz).toString("utf8"))));
   const tmp = `${UNIT_DATA_FILE}.new`;
   fs.writeFileSync(tmp, gz);
   fs.renameSync(tmp, UNIT_DATA_FILE);
-  stamp = "";
-  return unitStats(data);
+  return stats;
 }
 
 export function removeUnitData() {
