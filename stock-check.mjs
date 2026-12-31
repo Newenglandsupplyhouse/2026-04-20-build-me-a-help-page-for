@@ -7,9 +7,21 @@
 // itself. The model never writes a stock claim, and the customer never hears which
 // supplier was read — only "our warehouse inventory control system".
 
+import { createHash } from "node:crypto";
+
 // Products whose stock the cart service can read live (Shopify vendor field). The
 // vendor stays server-side: it is never put in a reply, the model's context or the page.
 const LIVE_STOCK_VENDORS = new Set(["METROPAC", "JTX", "PLI"]);
+// A third parts source is read live too (cart service, 2026-12-30). Its name is kept out
+// of this public file: the vendor field is matched by its SHA-256. STOCK_CHECK_THIRD=off
+// takes those parts back out of the button, as they were before.
+const THIRD_SOURCE = "27f3b9523c3578ad3251a87b57f3105ca504c63117cf15010f3968fa42f89fd1";
+const hasLiveStock = (vendor, env) => {
+  const name = String(vendor || "").trim().toUpperCase();
+  if (LIVE_STOCK_VENDORS.has(name)) return true;
+  if (String(env.STOCK_CHECK_THIRD || "").toLowerCase() === "off") return false;
+  return createHash("sha256").update(name).digest("hex") === THIRD_SOURCE;
+};
 // Per tap: the most the cart service reads in one call. SCAN_LIMIT is how many product
 // links a reply is read for before the ones with no live read are dropped, so a listing
 // from another source never uses up a slot (Jason, 2026-11-26: a reply listed six valves
@@ -83,7 +95,7 @@ async function lookupProducts(handles, env = process.env, limit = MAX_ITEMS) {
       url: p.onlineStoreUrl || `https://newenglandsupplyhouse.com/products/${p.handle}`,
       forSale: !!p.availableForSale,
       sku: variant?.sku || "",
-      live: LIVE_STOCK_VENDORS.has(String(p.vendor || "").trim().toUpperCase())
+      live: hasLiveStock(p.vendor, env)
     };
   });
 }
@@ -214,6 +226,22 @@ export function alertAsk(outCount, single = false) {
 }
 export const ALERT_ASK = alertAsk(1, true);
 
+// More on the way: an out-of-stock reading can carry what the supplier has on order
+// ([{ quantity, date: "YYYY-MM-DD" }]). The customer hears the earliest date still ahead,
+// worded as an estimate, and the email ask that follows covers "tell me when it arrives".
+// Off unless STOCK_ON_ORDER_NOTE=on: Jason signs off the wording first.
+export function onOrderNote(row, env = process.env, today = new Date()) {
+  if (String(env.STOCK_ON_ORDER_NOTE || "").toLowerCase() !== "on") return "";
+  if (row.state !== "out_of_stock" || !Array.isArray(row.onOrder)) return "";
+  const todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(today);
+  const next = row.onOrder
+    .filter((o) => o && o.quantity > 0 && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && o.date > todayKey)
+    .map((o) => o.date).sort()[0];
+  if (!next) return "";
+  const when = new Date(`${next}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  return `More are on order. The next ones are expected around ${when}. That date is an estimate, not a promise.`;
+}
+
 // How many of a listing the supplier can fill right now. onHand is in supplier units; a
 // pack listing takes perUnit of them for each one we sell. A lamp read has no count (the
 // supplier only says in or out), so this is null and the answer says "confirmed".
@@ -227,7 +255,8 @@ export function unitsAvailable(row) {
 // The customer-facing answer. Written here, never by the model, so it can only say what
 // the reading said. Anything short of a positive reading of the right item is "couldn't
 // confirm", never "in stock". A positive reading with a count says the count.
-export function stockCheckMessage(rows) {
+export function stockCheckMessage(rows, env = process.env) {
+  const coming = (row) => { const note = onOrderNote(row, env); return note ? ` ${note}` : ""; };
   const stamp = etTime(rows.map((r) => r.checkedAt).filter(Boolean).sort()[0]);
   const outCount = rows.filter((row) => row.state === "out_of_stock").length;
   const wasRead = (row) => row.state === "in_stock" || row.state === "out_of_stock";
@@ -242,7 +271,7 @@ export function stockCheckMessage(rows) {
       return `✅ **In stock — confirmed.** I just checked ${link(row)} against our warehouse inventory control system (${stamp}), and it's available for your order. ${REAL_TIME_NOTE}${pickupFor([row])}`;
     }
     if (row.state === "out_of_stock") {
-      return `⚠️ I just checked ${link(row)} against our warehouse inventory control system (${stamp}), and it is **not in stock right now**. ${REAL_TIME_NOTE}\n\n${ALERT_ASK}`;
+      return `⚠️ I just checked ${link(row)} against our warehouse inventory control system (${stamp}), and it is **not in stock right now**.${coming(row)} ${REAL_TIME_NOTE}\n\n${ALERT_ASK}`;
     }
     return `I couldn't get a live confirmation for ${link(row)} from our warehouse inventory control system just now. Please tap the button again in a minute.`;
   }
@@ -252,7 +281,7 @@ export function stockCheckMessage(rows) {
     if (row.state === "in_stock") {
       return `- ${link(row)}: ✅ **In stock — ${units != null ? `${count(units)} available right now` : "confirmed"}**`;
     }
-    if (row.state === "out_of_stock") return `- ${link(row)}: ⚠️ **Not in stock right now**`;
+    if (row.state === "out_of_stock") return `- ${link(row)}: ⚠️ **Not in stock right now**${coming(row)}`;
     return `- ${link(row)}: couldn't get a live confirmation — please try again in a minute`;
   });
   const allIn = rows.every((row) => row.state === "in_stock");
@@ -299,6 +328,7 @@ export async function runStockCheck(handles, env = process.env) {
     return {
       ...p, state, perUnit,
       onHand: typeof reading.onHand === "number" ? reading.onHand : null,
+      onOrder: Array.isArray(reading.onOrder) ? reading.onOrder : null,
       supplier: reading.supplier || null,
       reason: reading.reason || null,
       checkedAt: reading.checkedAt || null,
@@ -306,7 +336,7 @@ export async function runStockCheck(handles, env = process.env) {
     };
   });
 
-  return { reply: stockCheckMessage(rows), rows, outOfStock: outOfStockHandles(rows) };
+  return { reply: stockCheckMessage(rows, env), rows, outOfStock: outOfStockHandles(rows) };
 }
 
 // Handles a check read as out of stock. The page stops offering the button for these for

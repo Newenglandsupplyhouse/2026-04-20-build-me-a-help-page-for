@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import {
   stockCheckMessage, stockCheckSummary, unitsAvailable, productHandlesIn, offerItemsFrom, stockCheckRejection,
-  outOfStockHandles, outOfStockReadIn, stockNoteFor, STOCK_BUTTON_NOTE, REAL_TIME_NOTE, PICKUP_LINE, ALERT_ASK
+  outOfStockHandles, outOfStockReadIn, stockNoteFor, onOrderNote, STOCK_BUTTON_NOTE, REAL_TIME_NOTE, PICKUP_LINE, ALERT_ASK
 } from "../stock-check.mjs";
 
 // No reply may offer a call or a contact page (Jason, 2026-11-26). The real-time note
@@ -247,3 +247,25 @@ const row = (over = {}) => ({
 }
 
 console.log(`\n${n} checks passed`);
+
+// Parts from the third source: a live read like any other, no pickup line (they ship from the
+// supplier), no supplier name, and the on-order line only when it is switched on.
+{
+  const third = (over = {}) => row({ supplier: "third", ...over });
+  const inMsg = stockCheckMessage([third({ onHand: 30 })], {});
+  assert.ok(inMsg.startsWith("✅ **In stock — 30 available right now.**"), inMsg);
+  assert.ok(!inMsg.includes(PICKUP_LINE) && !/third/i.test(inMsg), inMsg);
+  assert.ok(stockCheckMessage([third({ onHand: 12, perUnit: 5 })], {}).startsWith("✅ **In stock — 2 available right now.**"));
+  ok("a third-source part answers with its count, as packs when it is a pack, and no pickup line");
+
+  const today = new Date("2026-12-30T20:00:00Z");
+  const out = third({ state: "out_of_stock", onHand: 0, onOrder: [{ quantity: 20, date: "2026-12-18" }, { quantity: 20, date: "2027-01-07" }, { quantity: 5, date: "2027-02-02" }] });
+  assert.equal(onOrderNote(out, {}, today), "");
+  const note = onOrderNote(out, { STOCK_ON_ORDER_NOTE: "on" }, today);
+  assert.equal(note, "More are on order. The next ones are expected around January 7. That date is an estimate, not a promise.");
+  assert.equal(onOrderNote(third({ state: "out_of_stock", onOrder: [{ quantity: 20, date: "2026-12-18" }] }), { STOCK_ON_ORDER_NOTE: "on" }, today), "");
+  assert.equal(onOrderNote(third({ onOrder: out.onOrder }), { STOCK_ON_ORDER_NOTE: "on" }, today), "");
+  const offMsg = stockCheckMessage([out], {});
+  assert.ok(!/on order/i.test(offMsg) && offMsg.includes(ALERT_ASK), offMsg);
+  ok("the on-order line is off by default, names only a date still ahead, and never shows on an in-stock part");
+}
