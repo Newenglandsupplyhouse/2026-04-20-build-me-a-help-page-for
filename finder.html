@@ -459,7 +459,11 @@
       const finderTool = "__CFG_TOOL__";
       // The Help Finder answers from our FAQ text only and reads no photos, so it offers no camera.
       if (finderTool === "help") attachBtn.style.display = "none";
-      const sessionId = (isTest ? "TEST-" : "") + ((window.crypto && crypto.randomUUID)
+      // "/ours" typed in the chat marks this browser as one of our own (kept on this device only); typing it again undoes it.
+      // Its chats are logged under an OURS- id, so our own tests can be told from shoppers in the use counts.
+      const OURS_KEY = "nesh_ours";
+      const isOurs = () => { try { return localStorage.getItem(OURS_KEY) === "1"; } catch { return false; } };
+      let sessionId = (isTest ? "TEST-" : isOurs() ? "OURS-" : "") + ((window.crypto && crypto.randomUUID)
         ? crypto.randomUUID()
         : `s-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
@@ -1278,6 +1282,16 @@
         const typed = (text != null ? text : inputEl.value).trim();
         const images = pendingImages.slice();
         if ((!typed && !images.length) || busy) return;
+        if (/^\/ours$/i.test(typed) && !images.length) {
+          const on = !sessionId.startsWith("OURS-");
+          let kept = true;
+          try { if (on) localStorage.setItem(OURS_KEY, "1"); else localStorage.removeItem(OURS_KEY); } catch { kept = false; }
+          sessionId = sessionId.replace(/^OURS-/, "");
+          if (on && !isTest) sessionId = "OURS-" + sessionId;
+          inputEl.value = "";
+          addMessage("assistant", `<p>${on ? (kept ? "This device is now marked as ours. Its chats stay out of the shopper counts. Type /ours again to undo." : "This visit is marked as ours. This browser would not save it, so type /ours again next time.") : "This device is no longer marked as ours."}</p>`);
+          return;
+        }
         const message = typed || "Here's a photo of my part — can you identify it?";
 
         if (welcomeEl) { welcomeEl.remove(); }

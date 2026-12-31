@@ -29,6 +29,7 @@ import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TO
 import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntry } from "./cross-reference.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitShop, unitStats } from "./unit-shop.mjs";
+import { unitMissNote } from "./unit-miss.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
@@ -3521,7 +3522,12 @@ const server = createServer(async (request, response) => {
     const q = String(requestUrl.searchParams.get("q") || "").slice(0, 80);
     if (requestUrl.pathname === "/api/unit/brands") sendJson(response, 200, { brands: shop ? shop.brands : [] }, origin);
     else if (requestUrl.pathname === "/api/unit/suggest") sendJson(response, 200, { models: shop ? shop.engine.suggest(q) : [] }, origin);
-    else if (requestUrl.pathname === "/api/unit/models") sendJson(response, 200, shop ? shop.engine.brandModels(String(requestUrl.searchParams.get("brand") || "").slice(0, 80), q) : { models: [] }, origin);
+    else if (requestUrl.pathname === "/api/unit/models") {
+      const picked = shop ? shop.engine.brandModels(String(requestUrl.searchParams.get("brand") || "").slice(0, 80), q) : { models: [] };
+      sendJson(response, 200, picked, origin);
+      // A brand tile opened (no typing yet): one tap row in the finder's own log, the brand's name and nothing about the shopper.
+      if (!q && picked.name && picked.models.length) logChatToCrm([{ role: "user", content: `[Brand picked] ${picked.name}` }], `${picked.total} models`, "brand-pick", [], "", "hvac", null);
+    }
     else sendJson(response, 404, { error: "Not found" }, origin);
     return;
   }
@@ -3634,6 +3640,7 @@ const server = createServer(async (request, response) => {
       const lastTurn = conversation[conversation.length - 1];
       const hasPhoto = Array.isArray(lastTurn?.images) && lastTurn.images.length > 0;
       const shop = tool === "hvac" && lastTurn?.role === "user" && typeof lastTurn.content === "string" && (!hasPhoto || lastTurn.content.trim() === PLATE_TEXT) ? unitShop() : null;
+      let unitNote = ""; // for the log: a model lookup the lists could not answer (unitMissNote)
       if (shop) {
         const askedUnit = parsed.unit && typeof parsed.unit === "object" ? { brand: String(parsed.unit.brand || "").slice(0, 80), model: String(parsed.unit.model || "").slice(0, 80) } : null;
         let found = null;
@@ -3656,6 +3663,7 @@ const server = createServer(async (request, response) => {
           }
           return;
         }
+        if (!hasPhoto) unitNote = unitMissNote(shop, { text: lastTurn.content.slice(0, 600), unit: askedUnit });
       }
 
       // Nothing is written to the socket until the headers below, so rate-limit and
@@ -3825,7 +3833,7 @@ const server = createServer(async (request, response) => {
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
         // The wait goes right after the sources: the CRM keeps the first 300 characters of this note.
-        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${earlyNote}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${unitNote}${earlyNote}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
