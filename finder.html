@@ -643,7 +643,7 @@
         // The card is tall: leave the reply at the top of the screen, not the card's last line.
         // The buttons added after it must not pull the screen back down.
         holdScrollUntil = Date.now() + 1500;
-        for (const wait of [0, 200, 700]) setTimeout(() => { msg.scrollIntoView({ block: "start" }); }, wait);
+        for (const wait of [0, 200, 700]) setTimeout(() => { chatTop(msg); }, wait);
       }
 
       // ---- Shop by Model --------------------------------------------------
@@ -674,12 +674,12 @@
         if (rows.length > 12) {
           const find = el("input"); find.type = "search"; find.placeholder = "Search these " + rows.length + " parts"; find.setAttribute("aria-label", find.placeholder); head.append(find);
           const more = el("button", "link-btn more", "Show all " + rows.length + " parts"); more.type = "button"; card.append(more);
-          let all = false; more.addEventListener("click", () => { all = !all; rows.forEach(([li], i) => { li.hidden = !all && i >= 12; }); more.textContent = all ? "Show fewer parts" : "Show all " + rows.length + " parts"; heads(); if (!all) card.scrollIntoView({ block: "start" }); });
+          let all = false; more.addEventListener("click", () => { all = !all; rows.forEach(([li], i) => { li.hidden = !all && i >= 12; }); more.textContent = all ? "Show fewer parts" : "Show all " + rows.length + " parts"; heads(); if (!all) chatTop(card); });
           const none = el("p", "unit-card__note", "No part on this list matches that."); none.hidden = true; card.append(none);
           find.addEventListener("input", () => { const w = find.value.toLowerCase().trim().split(/\s+/).filter(Boolean); let hit = 0; rows.forEach(([li], i) => { li.hidden = w.length ? !w.every((x) => li.dataset.q.includes(x)) : (!all && i >= 12); if (!li.hidden) hit++; }); more.hidden = w.length > 0; none.hidden = hit > 0; heads(); });
         }
         heads(); msg.insertAdjacentElement("afterend", card);
-        holdScrollUntil = Date.now() + 1500; for (const wait of [0, 200]) setTimeout(() => msg.scrollIntoView({ block: "start" }), wait);
+        holdScrollUntil = Date.now() + 1500; for (const wait of [0, 200]) setTimeout(() => chatTop(msg), wait);
       }
       const guessEl = document.getElementById("guess"); let guessTurn = 0;
       function hideGuess() { guessTurn++; guessEl.hidden = true; guessEl.textContent = ""; }
@@ -1171,7 +1171,11 @@
       }
 
       let holdScrollUntil = 0; // set by offerCard: the reply stays at the top of the screen
+      // Lines an element up with the top of the chat pane. Only the pane moves: inside a frame (the box on
+      // the store's home page) scrollIntoView would also move the page around the frame.
+      function chatTop(node) { chatEl.scrollTop += node.getBoundingClientRect().top - chatEl.getBoundingClientRect().top - 6; }
       function scrollToBottom() {
+        if (Date.now() < holdScrollUntil) return; // asked while a reply is held at the top: a late frame must not undo that
         const held = holdScrollUntil; requestAnimationFrame(() => { if (held === holdScrollUntil && Date.now() >= holdScrollUntil) chatEl.scrollTop = chatEl.scrollHeight; });
       }
 
