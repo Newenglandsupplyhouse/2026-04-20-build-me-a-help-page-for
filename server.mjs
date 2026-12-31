@@ -2840,7 +2840,7 @@ function renderFinderPage(template, cfg, tool = "hvac") {
     // The <title> is what the browser tab, a bookmark and a share preview show.
     // It was a hardcoded HVAC string, so /lamp-finder announced itself as the HVAC tool.
     .replace("__CFG_TITLE__", escapeHtmlServer(
-      tool === "lamp" ? "Projector Lamp Finder" : tool === "help" ? "AI Help Finder" : "HVAC Parts & Diagnostic Assistant"));
+      tool === "lamp" ? "Projector Lamp Finder" : tool === "help" ? "AI Help Finder" : "AI Parts Finder"));
 }
 
 // Tap-to-answer: finder.html turns a final "Options: A | B" line into buttons. The rule

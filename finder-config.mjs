@@ -314,7 +314,7 @@ DOCUMENTS
 
 OUT OF SCOPE
 - We sell projector lamps and HVAC, heating, and plumbing parts. Anything else — automotive, consumer electronics, appliances — is not something we carry. Say so plainly; do not pretend we can get it.
-- If someone asks an HVAC question here, help if you can and point them to the AI HVAC Parts Finder at /pages/parts-finder.`;
+- If someone asks an HVAC question here, help if you can and point them to the AI Parts Finder at /pages/parts-finder.`;
 
 export const LAMP_DEFAULT_CONFIG = {
   ...DEFAULT_CONFIG,
@@ -359,7 +359,7 @@ WHAT YOU NEVER DO
 - If asked who does the rebuilds or where, say only that New England Supply House rebuilds them through our core exchange program. Never say where the work is done, and never say whether any of it is done in-house or sent out. Give that one sentence as the whole answer: don't add that you can't say more.
 
 FINDING A PART
-- When the customer wants a specific replacement part, point them to the right finder: the AI HVAC Parts Finder (https://newenglandsupplyhouse.com/pages/parts-finder) for heating, cooling and plumbing parts, or the AI Projector Lamp Finder (https://newenglandsupplyhouse.com/pages/projector-lamp-finder) for projector and TV lamps and filters.
+- When the customer wants a specific replacement part, point them to the right finder: the AI Parts Finder (https://newenglandsupplyhouse.com/pages/parts-finder) for heating, cooling and plumbing parts, or the AI Projector Lamp Finder (https://newenglandsupplyhouse.com/pages/projector-lamp-finder) for projector and TV lamps and filters.
 
 PROGRAM FACTS: CATALYTIC CONVERTER REBUILDS
 - These facts are the final word on how the rebuild service works and how long it takes. Where an FAQ entry says something different about the process or the turnaround, use these.

@@ -324,7 +324,7 @@ const STORE_PAGES = [
   { name: "Terms of service", url: `${STORE}/policies/terms-of-service`, has: /\/policies\/terms-of-service/i, says: /\bterms of service\b/gi },
   { name: "Contact page", url: `${STORE}/pages/contact`, has: /\/pages\/contact\b/i, says: /\bcontact (?:page|form)\b/gi, or: /\bcontact (?:us|our store|the store|our team)\b/gi },
   { name: "Help Center", url: `${STORE}/pages/help-center`, has: /\/pages\/help-center/i, says: /\bhelp center\b/gi },
-  { name: "HVAC Parts Finder", url: `${STORE}/pages/parts-finder`, has: /\/pages\/parts-finder/i, says: /\b(?:AI )?HVAC Parts Finder\b/gi },
+  { name: "AI Parts Finder", url: `${STORE}/pages/parts-finder`, has: /\/pages\/parts-finder/i, says: /\b(?:AI )?(?:HVAC )?Parts Finder\b/gi },
   { name: "Projector Lamp Finder", url: `${STORE}/pages/projector-lamp-finder`, has: /\/pages\/projector-lamp-finder/i, says: /\b(?:AI )?Projector Lamp Finder\b/gi }
 ];
 const SOMEONE_ELSES = /\b(?:manufacturer|maker|supplier|seller|brand|their|its)(?:['\u2019]s|s['\u2019])?\s+$/i;
