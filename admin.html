@@ -332,7 +332,7 @@
           <div><label>The number our listing goes by</label><input type="text" id="xref-ours" placeholder="11U71"></div>
         </div>
         <div class="row">
-          <div><label>How they relate</label><select id="xref-relation"><option value="replaced">The asked number was replaced by ours</option><option value="same">The same part under another number</option><option value="fits">A unit's model, and ours is the part it takes</option></select></div>
+          <div><label>How they relate</label><select id="xref-relation"><option value="replaced">The asked number was replaced by ours</option><option value="same">The same part under another number</option><option value="fits">A unit's model, and ours is the part it takes</option><option value="suggested">The maker of our part lists it as a suggested replacement for the asked number</option></select></div>
           <div><label>Words that must also be in the message (optional)</label><input type="text" id="xref-needs" placeholder="electrode, electrodes"></div>
         </div>
         <label>How it was checked</label>
@@ -1101,7 +1101,7 @@
     }
 
     /* ---------- cross-reference list ---------- */
-    const XREF_WORDS = { replaced: "was replaced by", same: "is the same part as", fits: "takes" };
+    const XREF_WORDS = { replaced: "was replaced by", same: "is the same part as", fits: "takes", suggested: "has the maker-suggested replacement" };
     function filterXref() {
       const q = el("xref-filter").value.trim().toLowerCase();
       document.querySelectorAll("#xref-list .kb-file").forEach((row) => {

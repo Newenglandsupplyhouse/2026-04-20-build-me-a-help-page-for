@@ -36,7 +36,11 @@ export const crossReferenceOn = (env = process.env) =>
 export const RELATIONS = {
   replaced: { label: "was replaced by", say: (number, ours) => `The ${number} was replaced by the ${ours}, which we carry.` },
   same: { label: "is the same part as", say: (number, ours) => `The ${number} is the same part as the ${ours}, which we carry.` },
-  fits: { label: "takes", say: (number, ours) => `The ${number} takes the ${ours}, which we carry.` }
+  fits: { label: "takes", say: (number, ours) => `The ${number} takes the ${ours}, which we carry.` },
+  // A number from another maker (or an old one) that the maker of our part names in its own
+  // published cross-reference as one its part can take the place of. Not "was replaced by":
+  // the old part's maker did not say so.
+  suggested: { label: "has this maker-suggested replacement:", say: (number, ours) => `The ${ours} is listed by its maker as a suggested replacement for the ${number}, and we carry it.` }
 };
 
 // Numbers per message, and listings read for them, so one long pasted list can't slow a reply.
