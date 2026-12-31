@@ -5,9 +5,9 @@
 // Prices, stock and photos are never taken from the file: every list is filled from the store at the moment it is shown.
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { norm, unitEngine } from "./unit-parts.mjs";
+import { readUnitFile } from "./unit-file.mjs";
 import { claudeAvailable, claudeJson, imageBlock } from "./claude.mjs";
 import { openaiModel } from "./openai-model.mjs";
 
@@ -19,26 +19,24 @@ const BATCH = 50;
 
 let state = null;
 let stamp = "";
-
-function check(data) {
-  if (!data || !Array.isArray(data.models) || !Array.isArray(data.lists) || !Array.isArray(data.products) || !data.brands) throw new Error("That is not a unit data file.");
-  if (data.models.length < 100 || data.products.length < 100) throw new Error("That unit data file is nearly empty, so it was not loaded.");
-  return data;
-}
+// Lets go of the loaded lists and gives their memory back right away, not whenever the clean-up next runs.
+const drop = () => { state?.data.free(); state = null; };
+const shopFrom = (data) => ({ data, engine: unitEngine(data), brands: Array.isArray(data.brandList) ? data.brandList : [], withList: { has: data.hasList } });
+const stampOf = (st) => `${st.size}:${st.mtimeMs}`;
 
 // The loaded lists, or null when the feature is off. Re-reads the file when it changes (a new upload).
 export function unitShop(env = process.env) {
   if (String(env.UNIT_SHOP || "").toLowerCase() === "off") return null;
   let st;
-  try { st = fs.statSync(UNIT_DATA_FILE); } catch { state = null; stamp = ""; return null; }
-  const now = `${st.size}:${st.mtimeMs}`;
+  try { st = fs.statSync(UNIT_DATA_FILE); } catch { drop(); stamp = ""; return null; }
+  const now = stampOf(st);
   if (now !== stamp) {
     // Let go of the old lists first. Holding the old and the new copy at once ran the server out of memory (2026-12-31).
-    state = null;
+    drop();
     try {
-      const data = check(JSON.parse(zlib.gunzipSync(fs.readFileSync(UNIT_DATA_FILE)).toString("utf8")));
-      const withList = new Set(data.models.filter((m) => m[3] >= 0).map((m) => `${m[0]}/${norm(m[1])}`));
-      state = { data, engine: unitEngine(data), brands: Array.isArray(data.brandList) ? data.brandList : [], withList };
+      // The file is read a piece at a time into packed columns (unit-file.mjs), never opened whole: two million units fit.
+      // data = the packed lists. withList.has("brand/NUMBER") = do we hold a list for that unit; it is answered from the columns.
+      state = shopFrom(readUnitFile(UNIT_DATA_FILE));
     } catch (error) {
       console.error("unit-shop: could not load", UNIT_DATA_FILE, error.message);
       state = null;
@@ -68,25 +66,47 @@ export function liveUnitAnswer(shop, { text = "", photo = null, unit = null } = 
 }
 
 // A new upload replaces the file in one step, and only after it has been read back whole.
+// It is written to a file beside the live one first and checked from there, so the upload is never held in memory.
+//   const up = unitUpload(); up.add(chunk) for each chunk; then up.save() (returns the stats) or up.cancel().
+const UPLOAD_FILE = `${UNIT_DATA_FILE}.new`;
+export function unitUpload() {
+  let fd = fs.openSync(UPLOAD_FILE, "w");
+  const close = () => { if (fd !== null) { fs.closeSync(fd); fd = null; } };
+  const cancel = () => { close(); try { fs.unlinkSync(UPLOAD_FILE); } catch { /* already gone */ } };
+  return {
+    add: (chunk) => { fs.writeSync(fd, chunk); },
+    cancel,
+    save: () => {
+      close();
+      // The loaded copy is dropped before the upload is read, so the two are never in memory together. If the upload
+      // turns out to be bad, the file on disk is untouched and is simply read again on the next question.
+      drop(); stamp = "";
+      let data = null;
+      try {
+        data = readUnitFile(UPLOAD_FILE);
+        const stats = unitStats(data);
+        fs.renameSync(UPLOAD_FILE, UNIT_DATA_FILE);
+        // The upload was just read whole to check it, so those lists are kept: the file is not read a second time.
+        state = shopFrom(data); stamp = stampOf(fs.statSync(UNIT_DATA_FILE));
+        return stats;
+      } catch (error) { data?.free(); state = null; stamp = ""; cancel(); throw error; }
+    }
+  };
+}
 export function saveUnitData(gz) {
-  // The loaded copy is dropped before the upload is read, so the two are never in memory together. If the upload
-  // turns out to be bad, the file on disk is untouched and is simply read again on the next question.
-  state = null; stamp = "";
-  const stats = unitStats(check(JSON.parse(zlib.gunzipSync(gz).toString("utf8"))));
-  const tmp = `${UNIT_DATA_FILE}.new`;
-  fs.writeFileSync(tmp, gz);
-  fs.renameSync(tmp, UNIT_DATA_FILE);
-  return stats;
+  const up = unitUpload();
+  try { up.add(gz); } catch (error) { up.cancel(); throw error; }
+  return up.save();
 }
 
 export function removeUnitData() {
   try { fs.unlinkSync(UNIT_DATA_FILE); } catch { /* already gone */ }
-  state = null; stamp = "";
+  drop(); stamp = "";
 }
 
 export function unitStats(data = unitShop()?.data) {
   if (!data) return { on: false };
-  return { on: true, made: data.made || "", models: data.models.length, withList: data.models.filter((m) => m[3] >= 0).length, lists: data.lists.length, products: data.products.length, brands: Object.keys(data.brands).length };
+  return { on: true, made: data.made || "", models: data.count, withList: data.withList, lists: data.lists, products: data.products.length, brands: Object.keys(data.brands).length };
 }
 
 // Live price, stock, photo and cart id for every part on a list. A part the store no longer has is left off;

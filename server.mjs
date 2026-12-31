@@ -28,7 +28,7 @@ import { claudeAnswer, claudeMessages, providerOrder } from "./claude.mjs";
 import { CATALOG_SEARCH_TOOL, LOOK_FIRST_NOTE, MAX_SEARCH_STEPS, READ_LISTING_TOOL, WEB_LOOKUPS, finderMethod, finderSearchOn, lookupStatus, methodEffort } from "./catalog-search.mjs";
 import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntry } from "./cross-reference.mjs";
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
-import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitShop, unitStats } from "./unit-shop.mjs";
+import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, unitShop, unitStats, unitUpload } from "./unit-shop.mjs";
 import { unitMissNote } from "./unit-miss.mjs";
 import { visitorNote } from "./visitor-note.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
@@ -3374,9 +3374,10 @@ const server = createServer(async (request, response) => {
     if (requestUrl.pathname === "/admin/api/unit-data") {
       try {
         if (request.method === "POST") {
-          const chunks = []; let size = 0;
-          for await (const chunk of request) { size += chunk.length; if (size > 60 * 1048576) throw new Error("File too large."); chunks.push(chunk); }
-          sendJson(response, 200, { ok: true, ...saveUnitData(Buffer.concat(chunks)) }, origin);
+          // The upload goes straight to disk as it arrives (unitUpload), so a big file is never held in memory.
+          const upload = unitUpload(); let size = 0;
+          try { for await (const chunk of request) { size += chunk.length; if (size > 60 * 1048576) throw new Error("File too large."); upload.add(chunk); } } catch (error) { upload.cancel(); throw error; }
+          sendJson(response, 200, { ok: true, ...upload.save() }, origin);
         } else if (request.method === "DELETE") {
           removeUnitData();
           sendJson(response, 200, { ok: true, on: false }, origin);

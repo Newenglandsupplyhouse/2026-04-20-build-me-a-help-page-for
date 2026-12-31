@@ -52,13 +52,156 @@ const plural = (n, w) => `${n.toLocaleString("en-US")} ${w}${n === 1 ? "" : "s"}
 // also: { "slug/number": [other ways the plate prints it] }; two models under one of these = the same unit made in more than one version
 // notes: { list: { product index: "which units of this model it is for" } }
 // list: 0 and up = its list; -1 = we have its list and carry nothing on it; -2 = no confirmed list
+
+// The unit lists held small (2026-12-31). A big file has millions of units, so they are not kept as one array per
+// unit. They sit in a few long columns of bytes and numbers, and a unit is put back together only when it is needed.
+//   number: the model number as printed. key: the same number as norm() gives it. brand and type: small codes.
+//   order: every key that can be looked up (a unit's own number, and its other spellings from "also"), sorted, so a
+//   number or the start of one is found by halving. Units with the same key stay in file order.
+// Use: const p = unitPacker(); p.model(m) p.list(l) p.product(p) for each row, p.set("brands", ...) for the rest, then p.done().
+const NOT_UNITS = "That is not a unit data file.";
+export function unitPacker() {
+  const codes = new Map(), slugs = [], typeCodes = new Map(), otherTypes = new Map(), types = [], odd = new Map(), bare = [], products = [], rest = {};
+  let n = 0, withList = 0, numEnd = 0, keyEnd = 0, itemEnd = 0, nLists = 0;
+  let num = new Uint8Array(1 << 16), key = new Uint8Array(1 << 16), numOff = new Uint32Array(1 << 12), keyOff = new Uint32Array(1 << 12);
+  let brand = new Uint16Array(1 << 12), type = new Uint16Array(1 << 12), list = new Int32Array(1 << 12), items = new Uint32Array(1 << 14), itemOff = new Uint32Array(1 << 12);
+  // A column grows (and is cut to size at the end) by moving its memory, so the old copy is given back at once
+  // instead of waiting to be cleaned up. Where that is not on offer, it is copied.
+  const resize = (a, len) => { if (typeof a.buffer.transfer === "function") return new a.constructor(a.buffer.transfer(len * a.BYTES_PER_ELEMENT)); const b = new a.constructor(len); b.set(a.subarray(0, Math.min(len, a.length))); return b; };
+  const room = (a, need) => (need <= a.length ? a : resize(a, Math.max(need, a.length + (a.length >> 1))));
+  const trim = (a, len) => (a.length - len > 4096 ? resize(a, len) : a);
+  const text = (a, from, to) => { let s = ""; for (; from < to; from += 8192) s += String.fromCharCode.apply(null, a.subarray(from, Math.min(to, from + 8192))); return s; };
+
+  function model(m) {
+    if (!Array.isArray(m) || typeof m[0] !== "string" || typeof m[1] !== "string" || !Number.isInteger(m[3]) || m[3] < -2147483648 || m[3] > 2147483647) throw new Error(NOT_UNITS);
+    let c = codes.get(m[0]); if (c === undefined) { c = slugs.length; if (c > 65535) throw new Error(NOT_UNITS); codes.set(m[0], c); slugs.push(m[0]); }
+    const known = typeof m[2] === "string" ? typeCodes : otherTypes, tk = typeof m[2] === "string" ? m[2] : String(JSON.stringify(m[2])); let t = known.get(tk); if (t === undefined) { t = types.length; if (t > 65535) throw new Error(NOT_UNITS); known.set(tk, t); types.push(m[2]); }
+    const s = m[1], len = s.length; let j = 0, ke = keyEnd, digit = false;
+    num = room(num, numEnd + len); key = room(key, keyEnd + len); numOff = room(numOff, n + 2); keyOff = room(keyOff, n + 2); brand = room(brand, n + 1); type = room(type, n + 1); list = room(list, n + 1);
+    // Plain letters and numbers (nearly every model number): the bytes are kept and the key is made in the same pass.
+    for (; j < len; j++) { const ch = s.charCodeAt(j); if (ch > 127) break; num[numEnd + j] = ch; if (ch >= 48 && ch <= 57) { key[ke++] = ch; digit = true; } else if (ch >= 65 && ch <= 90) key[ke++] = ch; else if (ch >= 97 && ch <= 122) key[ke++] = ch - 32; }
+    if (j < len) { odd.set(n, s); const k = norm(s); key = room(key, keyEnd + k.length); ke = keyEnd; digit = /\d/.test(k); for (let i = 0; i < k.length; i++) key[ke++] = k.charCodeAt(i); } else numEnd += len;
+    if (!digit) bare.push(n);
+    numOff[n + 1] = numEnd; keyOff[n + 1] = keyEnd = ke; brand[n] = c; type[n] = t; list[n] = m[3]; if (m[3] >= 0) withList++; n++;
+  }
+  function addList(l) {
+    if (!Array.isArray(l)) throw new Error(NOT_UNITS);
+    items = room(items, itemEnd + l.length); itemOff = room(itemOff, nLists + 2);
+    for (let i = 0; i < l.length; i++) { const x = l[i]; if (!Number.isInteger(x) || x < 0 || x > 4294967295) throw new Error(NOT_UNITS); items[itemEnd++] = x; }
+    itemOff[++nLists] = itemEnd;
+  }
+
+  function done() {
+    const { brands, also } = rest;
+    for (const s of slugs) if (brands == null || brands[s] == null) throw new Error(NOT_UNITS);
+    num = trim(num, numEnd); numOff = trim(numOff, n + 1); brand = trim(brand, n); type = trim(type, n); list = trim(list, n); items = trim(items, itemEnd); itemOff = trim(itemOff, nLists + 1);
+    const number = (i) => (odd.size && odd.has(i) ? odd.get(i) : text(num, numOff[i], numOff[i + 1]));
+    const unit = (i) => [slugs[brand[i]], number(i), types[type[i]], list[i]];
+
+    // Other spellings ("also") are extra keys for the same unit. They go after the units' own keys, in file order.
+    // wordy: the few units that can be named without a number ("CGt", "Ultra Oil"), with their other spellings.
+    const extra = [], wordy = [], spelled = also != null && !(typeof also === "object" && !Object.keys(also).length);
+    const look = (i, digit) => {
+      const s = number(i), xs = also?.[`${slugs[brand[i]]}/${s}`] || []; let words = !digit;
+      if (!Array.isArray(xs) || xs.some((x) => typeof x !== "string")) throw new Error(NOT_UNITS);
+      if (xs.length) { const k = text(key, keyOff[i], keyOff[i + 1]); for (const x of xs) { const kx = norm(x); if (!/\d/.test(x)) words = true; if (kx === k) continue;
+        key = room(key, keyEnd + kx.length); keyOff = room(keyOff, n + extra.length + 2); for (let j = 0; j < kx.length; j++) key[keyEnd++] = kx.charCodeAt(j); keyOff[n + extra.length + 1] = keyEnd; extra.push(i); } }
+      if (words) wordy.push([i, xs]);
+    };
+    // Only a unit whose brand and number length fit one of the "also" keys can have other spellings, so only those are looked up.
+    const may = new Set(); if (spelled && typeof also === "object") for (const k of Object.keys(also)) for (const [slug, c] of codes) if (k.startsWith(`${slug}/`)) may.add(c * 4294967296 + k.length - slug.length - 1);
+    if (spelled) { let b = 0; for (let i = 0; i < n; i++) { const digit = bare[b] !== i; if (!digit) b++; if (!digit || typeof also !== "object" || odd.has(i) || may.has(brand[i] * 4294967296 + numOff[i + 1] - numOff[i])) look(i, digit); } } else for (const i of bare) look(i, false);
+    key = trim(key, keyEnd); keyOff = trim(keyOff, n + extra.length + 1);
+    const noNumber = new Map(); for (const i of bare) { const k = text(key, keyOff[i], keyOff[i + 1]), a = noNumber.get(k); if (a) a.push(i); else noNumber.set(k, [i]); }
+
+    // order: the ids of every key with a number in it (a unit's own) and every other spelling, sorted by key, then by unit, then as added.
+    let total = n - bare.length + extra.length; const order = new Uint32Array(total), unitOf = (e) => (e < n ? e : extra[e - n]);
+    { let o = 0, b = 0, x = 0; for (let i = 0; i < n; i++) { if (bare[b] === i) b++; else order[o++] = i; while (x < extra.length && extra[x] === i) order[o++] = n + x++; } }
+    sortKeys(order, key, keyOff);
+    const size = (e) => keyOff[e + 1] - keyOff[e];
+    // how the key at one place in the order compares with a typed key: below 0 = it sorts first
+    const against = (e, k) => { const from = keyOff[e], len = keyOff[e + 1] - from, m = Math.min(len, k.length); for (let i = 0; i < m; i++) { const d = key[from + i] - k.charCodeAt(i); if (d) return d; } return len - k.length; };
+    const starts = (e, k) => { const from = keyOff[e]; if (keyOff[e + 1] - from < k.length) return false; for (let i = 0; i < k.length; i++) if (key[from + i] !== k.charCodeAt(i)) return false; return true; };
+    const same = (a, b) => { let i = keyOff[a], j = keyOff[b]; const end = keyOff[a + 1]; if (end - i !== keyOff[b + 1] - j) return false; while (i < end) if (key[i++] !== key[j++]) return false; return true; };
+    const first = (k) => { let lo = 0, hi = total; while (lo < hi) { const mid = (lo + hi) >> 1; if (against(order[mid], k) < 0) lo = mid + 1; else hi = mid; } return lo; };
+    // Every key that starts with k, in order: fn(length of the key, where its units start in the order, where they end). fn returns false to stop.
+    function each(k, fn) { let p = first(k); while (p < total && starts(order[p], k)) { let q = p + 1; while (q < total && same(order[q], order[p])) q++; if (fn(size(order[p]), p, q) === false) break; p = q; } }
+    const span = (p, q) => { const out = []; for (; p < q; p++) out.push(unitOf(order[p])); return out; };
+    // The units filed under one key, as unit positions, in file order. Nothing under it: null.
+    const at = (k) => { const p = first(k); let q = p; while (q < total && against(order[q], k) === 0) q++; return q > p ? span(p, q) : null; };
+    // Does the key at p match k, where ? in k stands for any one character?
+    const like = (p, k) => { const from = keyOff[order[p]]; for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); if (c !== 63 && key[from + i] !== c) return false; } return true; };
+    const keyChar = (p, i) => key[keyOff[order[p]] + i];
+    // Every key that starts with k, one at a time (a key held by two units comes twice): fn(length of the key, its place in the order).
+    function eachOne(k, fn) { for (let p = first(k); p < total && starts(order[p], k); p++) fn(size(order[p]), p); }
+    // A brand's units that have a list, in file order; k = letters and numbers the model number must hold.
+    // Returns how many there are and the first `keep` of them.
+    // mine: every unit's position, grouped by brand and in file order inside a brand, so a brand's page reads only its own units.
+    const mineFrom = new Uint32Array(slugs.length + 1), mine = new Uint32Array(n);
+    { for (let i = 0; i < n; i++) mineFrom[brand[i] + 1]++; for (let c = 0; c < slugs.length; c++) mineFrom[c + 1] += mineFrom[c]; const next = mineFrom.slice(); for (let i = 0; i < n; i++) mine[next[brand[i]]++] = i; }
+    const inBrand = (slug, k, keep) => { const c = codes.get(slug); return c === undefined || !n ? { total: 0, units: [] } : brandScan(mine, mineFrom[c], mineFrom[c + 1], list, key, keyOff, Uint8Array.from(k, (x) => x.charCodeAt(0)), keep); };
+    // Units whose own number has this key (never the other spellings).
+    const own = (k) => (/\d/.test(k) ? (at(k) || []) : noNumber.get(k) || []).filter((i, j, a) => a.indexOf(i) === j && against(i, k) === 0);
+    // "brand/KEY" -> do we hold a list for that unit?
+    const hasList = (s) => { const cutAt = String(s).lastIndexOf("/"); if (cutAt < 0) return false; const c = codes.get(String(s).slice(0, cutAt)), k = String(s).slice(cutAt + 1); return c !== undefined && /^[A-Z0-9]*$/.test(k) && own(k).some((i) => brand[i] === c && list[i] >= 0); };
+    const listOf = (li) => (Number.isInteger(li) && li >= 0 && li < nLists ? Array.from(items.subarray(itemOff[li], itemOff[li + 1])) : undefined);
+    // Gives the columns' memory back at once (a new file is about to be read and both must never be held together).
+    // After this the lists are empty: every lookup finds nothing, so a question still in flight goes on to the usual answer.
+    const free = () => { for (const a of [num, numOff, key, keyOff, brand, type, list, items, itemOff, order, mine]) if (typeof a.buffer.transfer === "function" && !a.buffer.detached) a.buffer.transfer(0); n = 0; total = 0; nLists = 0; wordy.length = 0; noNumber.clear(); odd.clear(); };
+    return { packed: true, count: n, withList, lists: nLists, brands, products, notes: rest.notes, made: rest.made, brandList: rest.brandList, free,
+      slugs, unit, number, slugOf: (i) => slugs[brand[i]], listNo: (i) => list[i], at, each, eachOne, span, like, keyChar, inBrand, own, hasList, listOf, wordy };
+  }
+  return { model, list: addList, product: (p) => { products.push(p); }, set: (k, v) => { rest[k] = v; }, done };
+}
+// The same, from a whole data object already in memory (the private phone copy and the tests).
+export function packUnits(data) {
+  const p = unitPacker();
+  for (const m of data.models) p.model(m);
+  for (const l of data.lists) p.list(l);
+  for (const x of data.products) p.product(x);
+  for (const k of ["brands", "also", "notes", "made", "brandList"]) p.set(k, data[k]);
+  return p.done();
+}
+// One brand's units that have a list and whose key holds the wanted letters and numbers: how many, and the first `keep`.
+function brandScan(mine, from, to, list, key, keyOff, want, keep) {
+  const units = [], kn = want.length, k0 = want[0]; let total = 0;
+  for (let x = from; x < to; x++) {
+    const i = mine[x]; if (list[i] < 0) continue;
+    if (kn) { const last = keyOff[i + 1] - kn; let p = keyOff[i], hit = false; for (; p <= last; p++) { if (key[p] !== k0) continue; let j = 1; while (j < kn && key[p + j] === want[j]) j++; if (j === kn) { hit = true; break; } } if (!hit) continue; }
+    if (total < keep) units.push(i);
+    total++;
+  }
+  return { total, units };
+}
+// Sorts key ids by their key bytes, then by id order as given (the ids come in already in file order).
+function sortKeys(order, key, keyOff) {
+  const tmp = new Uint32Array(order.length), count = new Uint32Array(38);
+  const less = (a, b, d) => { let i = keyOff[a] + d, j = keyOff[b] + d; const ie = keyOff[a + 1], je = keyOff[b + 1]; while (i < ie && j < je) { const x = key[i++] - key[j++]; if (x) return x < 0; } return ie - i < je - j; };
+  // bucket of the character at depth d: 0 = the key has ended, then 0-9, then A-Z
+  const bucket = (e, d) => { const p = keyOff[e] + d; if (p >= keyOff[e + 1]) return 0; const c = key[p]; return c < 65 ? c - 47 : c - 54; };
+  const todo = [[0, order.length, 0]];
+  while (todo.length) {
+    const [lo, hi, d] = todo.pop();
+    if (hi - lo < 32) { for (let i = lo + 1; i < hi; i++) { const e = order[i]; let j = i; while (j > lo && less(e, order[j - 1], d)) { order[j] = order[j - 1]; j--; } order[j] = e; } continue; }
+    count.fill(0); for (let i = lo; i < hi; i++) count[bucket(order[i], d) + 1]++;
+    for (let b = 1; b < 38; b++) count[b] += count[b - 1];
+    const startOf = Array.from(count);
+    for (let i = lo; i < hi; i++) { const e = order[i]; tmp[lo + count[bucket(e, d)]++] = e; }
+    order.set(tmp.subarray(lo, hi), lo);
+    for (let b = 1; b < 37; b++) if (startOf[b + 1] - startOf[b] > 1) todo.push([lo + startOf[b], lo + startOf[b + 1], d + 1]);
+  }
+}
+
+// data: the object above, or the same thing already packed (the server packs the file as it reads it).
 export function unitEngine(data) {
-  const { brands, models, lists, products } = data;
-  const byLabel = new Map(), byModel = new Map(), byPart = new Map();
+  const S = data.packed ? data : packUnits(data), { brands, products } = S, byPart = new Map();
   const push = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); };
-  for (const m of models) { const k = norm(m[1]); if (/\d/.test(k)) push(byModel, k, m); for (const x of data.also?.[`${m[0]}/${m[1]}`] || []) if (norm(x) !== k) push(byModel, norm(x), m); byLabel.set(`${brands[m[0]].name} ${m[1]}`.toUpperCase(), m); }
   products.forEach((p, i) => { const k = norm(p[2]); if (k.length > 3 && /\d/.test(k)) push(byPart, k, i); });
-  const keys = [...byModel.keys()].sort();
+  // A unit as [brand slug, number, type, list], made when asked for. byModel.get(key) = the units under that key, in file order.
+  const byModel = { get: (k) => S.at(k)?.map(S.unit) };
+  // A label typed whole ("Carrier 59SC5A040S14"): the unit with that brand name and that number. The last one in the file wins.
+  const heads = S.slugs.map((slug) => [`${brands[slug].name} `.toUpperCase(), slug]);
+  const byLabel = (t) => { let best = -1; for (const [head, slug] of heads) { if (!t.startsWith(head)) continue; const rest = t.slice(head.length); for (const i of S.own(norm(rest))) if (i > best && S.slugOf(i) === slug && S.number(i).toUpperCase() === rest) best = i; } return best < 0 ? null : S.unit(best); };
 
   // Brand names as shoppers write them, longest first, so "Day & Night" is not read as something shorter.
   const names = [];
@@ -79,8 +222,7 @@ export function unitEngine(data) {
   }
   const alone = (text, k) => norm(String(text).replace(/\b(?:model|unit|number|no|part|parts|for|my|a|an|the|i|have|need)\b[.:#]?/gi, "")) === k;
 
-  const from = (k) => { let lo = 0, hi = keys.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < k) lo = mid + 1; else hi = mid; } return lo; };
-  const longerThan = (k, slug) => { const out = []; for (let i = from(k); i < keys.length && keys[i].startsWith(k); i++) if (keys[i] !== k) out.push(...byModel.get(keys[i]).filter((m) => m[0] === slug)); return out; };
+  const longerThan = (k, slug) => { const out = []; S.each(k, (len, p, q) => { if (len !== k.length) for (const i of S.span(p, q)) if (S.slugOf(i) === slug) out.push(S.unit(i)); }); return out; };
   function findUnits(text, brand) {
     for (const [said, k, , , next] of numbersIn(text)) {
       let hit = byModel.get(k); if (!hit) continue;
@@ -101,20 +243,21 @@ export function unitEngine(data) {
   // Close numbers, only ever offered as a question.
   function near(raw, brand) {
     const k = normQ(raw), out = []; if (k.replace(/\?/g, "").length < 5) return out;
-    if (k.includes("?")) { const r = new RegExp(`^${k.replace(/\?/g, "[A-Z0-9]")}$`); for (const x of keys) if (r.test(x)) out.push(...byModel.get(x)); }
-    else { const need = Math.max(5, Math.ceil(k.length * 0.7)), sc = []; for (const x of keys) { let i = 0; while (i < k.length && i < x.length && x[i] === k[i]) i++; if (i >= need) sc.push([i, Math.abs(x.length - k.length), x]); } sc.sort((a, b) => b[0] - a[0] || a[1] - b[1]); for (const s of sc.slice(0, 12)) out.push(...byModel.get(s[2])); }
+    // Only keys that start the same way can match, so only that stretch of the sorted keys is read.
+    if (k.includes("?")) S.eachOne(k.slice(0, k.indexOf("?")), (len, p) => { if (len === k.length && S.like(p, k)) out.push(...S.span(p, p + 1).map(S.unit)); });
+    else { const need = Math.max(5, Math.ceil(k.length * 0.7)), sc = []; S.each(k.slice(0, need), (len, p, q) => { let i = need; while (i < k.length && i < len && S.keyChar(p, i) === k.charCodeAt(i)) i++; sc.push([i, Math.abs(len - k.length), p, q]); }); sc.sort((a, b) => b[0] - a[0] || a[1] - b[1]); for (const s of sc.slice(0, 12)) out.push(...S.span(s[2], s[3]).map(S.unit)); }
     return (brand ? out.filter((m) => m[0] === brand) : out).slice(0, 4);
   }
 
   const label = (m) => `${brands[m[0]].name} ${m[1]}`;
   const row = (i) => { const p = products[i]; return { i, handle: p[0], title: p[1], number: p[2], price: p[3], stock: p[4], cart: p[5], group: p[6] }; };
-  const pack = (title, sub, ids, note, li) => ({ title, sub, note: note || "", parts: ids.map((i) => { const w = data.notes?.[li]?.[i]; return w ? { ...row(i), only: w } : row(i); }) });
+  const pack = (title, sub, ids, note, li) => ({ title, sub, note: note || "", parts: ids.map((i) => { const w = S.notes?.[li]?.[i]; return w ? { ...row(i), only: w } : row(i); }) });
   const which = (said, hit) => (hit.every((m) => m[0] === hit[0][0]) ? `The **${said}** was made in more than one version, and the parts differ. Check the label on your unit. Which is yours?` : `More than one brand uses **${said}**. Which is yours?`);
 
   function showUnit(m, lead = "") {
     const unit = { brand: m[0], model: m[1] }, name = label(m);
     if (m[3] >= 0) {
-      const ids = lists[m[3]], inStock = ids.filter((i) => products[i][4]).length;
+      const ids = S.listOf(m[3]), inStock = ids.filter((i) => products[i][4]).length;
       return { reply: `${lead}Here ${ids.length === 1 ? "is the 1 part" : `are the ${ids.length} parts`} we carry for the **${name}**. Tell me which part you need and I'll narrow it down.`, unit,
         list: pack(name, `${m[2] ? `${m[2]} · ` : ""}${plural(ids.length, "part")} · ${inStock} in stock`, ids, "", m[3]) };
     }
@@ -149,11 +292,11 @@ export function unitEngine(data) {
     }
 
     const t = String(text).trim(); if (!t) return null;
-    if (byLabel.has(t.toUpperCase())) return showUnit(byLabel.get(t.toUpperCase()));
+    const whole = byLabel(t.toUpperCase()); if (whole) return showUnit(whole);
     const asPart = /^part number\s+/i.test(t), asUnit = /^unit model\s+/i.test(t), b = brandIn(t);
     // a few units have no number in the name ("CGt", "Ultra Oil"): only when the brand is said too
     const named = (n) => !/\d/.test(n) && new RegExp(`(^|[^a-z0-9])${n.replace(/[^a-z0-9]+/gi, "[ -]?")}($|[^a-z0-9])`, "i").test(t.replace(new RegExp(brands[b].name.replace(/[^a-z0-9]+/gi, ".?"), "i"), " "));
-    const plain = b && !asPart ? models.filter((m) => m[0] === b && (named(m[1]) || (data.also?.[`${m[0]}/${m[1]}`] || []).some(named))) : [];
+    const plain = b && !asPart ? S.wordy.filter(([i, also]) => S.slugOf(i) === b && (named(S.number(i)) || also.some(named))).map(([i]) => S.unit(i)) : [];
     const found = asPart ? null : findUnits(t.replace(/^unit model\s+/i, ""), b) || (plain.length ? { key: norm(plain[0][1]), words: plain[0][1], hit: plain } : null), part = asUnit ? null : findPart(t.replace(/^part number\s+/i, ""));
     if (found && !(part && part.key.length > found.key.length)) {
       if (part && part.key === found.key && !asUnit && !b) return { reply: `**${found.hit[0][1]}** is a unit model and also a part number we carry. Which do you mean?\n\nOptions: Unit model ${found.hit[0][1]} | Part number ${products[part.hit[0]][2]}` };
@@ -186,8 +329,8 @@ export function unitEngine(data) {
   function narrow(unit, m, k) {
     const name = m ? label(m) : `${brands[unit.brand] ? `${brands[unit.brand].name} ` : ""}${unit.model}`;
     if (m && m[3] >= 0) {
-      const ids = lists[m[3]].filter((i) => k[2].test(products[i][1]));
-      if (!ids.length) return { reply: `None of the parts we carry for the **${name}** is listed as ${/^[aeiou]/i.test(k[0]) ? "an" : "a"} ${k[0]}. If you have the number on the old part, send it and I'll check it.\n\nOptions: ${["Show all parts", ...onList(lists[m[3]], k)].join(" | ")}`, unit };
+      const all = S.listOf(m[3]), ids = all.filter((i) => k[2].test(products[i][1]));
+      if (!ids.length) return { reply: `None of the parts we carry for the **${name}** is listed as ${/^[aeiou]/i.test(k[0]) ? "an" : "a"} ${k[0]}. If you have the number on the old part, send it and I'll check it.\n\nOptions: ${["Show all parts", ...onList(all, k)].join(" | ")}`, unit };
       return { reply: `${ids.length === 1 ? "This is the one match" : `These ${ids.length} match`} for **${k[0]}** on the parts list for the **${name}**.${ids.length > 1 ? " A unit can list more than one version, so match the number on your old part." : ""}`, unit, list: pack(`${name}: ${k[0]}`, `${plural(ids.length, "part")} on your unit's list`, ids, "", m[3]) };
     }
     if (m && m[3] === -1) return showUnit(m);
@@ -198,7 +341,7 @@ export function unitEngine(data) {
 
   function partAnswer(said, ids, unit) {
     const m = unit?.brand && byModel.get(norm(unit.model))?.find((x) => x[0] === unit.brand); let lead = `We carry **${said}**.`;
-    if (m && m[3] >= 0) { const on = ids.filter((i) => lists[m[3]].includes(i)); lead = on.length ? `Yes, **${said}** is on the parts list for your **${label(m)}**.` : `We carry **${said}**, but it is not on the parts list we have for your **${label(m)}**, so I can't confirm it fits.`; if (on.length) ids = on; }
+    if (m && m[3] >= 0) { const all = S.listOf(m[3]), on = ids.filter((i) => all.includes(i)); lead = on.length ? `Yes, **${said}** is on the parts list for your **${label(m)}**.` : `We carry **${said}**, but it is not on the parts list we have for your **${label(m)}**, so I can't confirm it fits.`; if (on.length) ids = on; }
     else if (unit?.model) lead += ` I don't have a parts list for your **${unit.model}**, so I can't confirm the fit. If this is the number on your old part, it's the same part number.`;
     return { reply: lead, unit: unit || undefined, list: pack(said, plural(ids.length, "listing"), ids, "", m && m[3]) };
   }
@@ -207,13 +350,13 @@ export function unitEngine(data) {
   function suggest(q, n = 6) {
     const b = brandIn(q), words = b ? String(q).toUpperCase().replace(new RegExp(names.filter((x) => x[1] === b).map((x) => x[0].replace(/ /g, "[^A-Z0-9]+")).join("|")), " ") : q, k = norm(words), out = [];
     if (k.length < 3 || !/\d/.test(k)) return out;
-    let lo = 0, hi = keys.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < k) lo = mid + 1; else hi = mid; }
-    for (; lo < keys.length && keys[lo].startsWith(k) && out.length < n; lo++) for (const m of byModel.get(keys[lo])) if ((!b || m[0] === b) && m[3] >= 0 && !out.some((x) => x.label === label(m))) out.push({ label: label(m), type: m[2], count: lists[m[3]].length });
+    S.each(k, (len, p, q) => { if (!(out.length < n)) return false; for (const i of S.span(p, q)) { if ((b && S.slugOf(i) !== b) || !(S.listNo(i) >= 0)) continue; const m = S.unit(i); if (!out.some((x) => x.label === label(m))) out.push({ label: label(m), type: m[2], count: S.listOf(m[3]).length }); } });
     return out.slice(0, n);
   }
   function brandModels(slug, q = "", n = 60) {
-    const k = norm(q), all = models.filter((m) => m[0] === slug && m[3] >= 0 && (!k || norm(m[1]).includes(k)));
-    return { name: brands[slug]?.name || "", total: all.length, models: all.slice(0, n).map((m) => ({ label: label(m), number: m[1], type: m[2], count: lists[m[3]].length })) };
+    // Only the first n are put together; any other n (a negative one cuts from the end) gets them all, as slice does.
+    const all = S.inBrand(slug, norm(q), Number.isInteger(n) && n >= 0 ? n : Infinity);
+    return { name: brands[slug]?.name || "", total: all.total, models: all.units.slice(0, n).map(S.unit).map((m) => ({ label: label(m), number: m[1], type: m[2], count: S.listOf(m[3]).length })) };
   }
-  return { answer, suggest, brandModels, brandIn, size: { models: models.length, products: products.length } };
+  return { answer, suggest, brandModels, brandIn, size: { models: S.count, products: products.length } };
 }
