@@ -187,7 +187,7 @@ export function unitEngine(data) {
     const name = m ? label(m) : `${brands[unit.brand] ? `${brands[unit.brand].name} ` : ""}${unit.model}`;
     if (m && m[3] >= 0) {
       const ids = lists[m[3]].filter((i) => k[2].test(products[i][1]));
-      if (!ids.length) return { reply: `None of the parts we carry for the **${name}** is listed as a ${k[0]}. If you have the number on the old part, send it and I'll check it.\n\nOptions: ${["Show all parts", ...onList(lists[m[3]], k)].join(" | ")}`, unit };
+      if (!ids.length) return { reply: `None of the parts we carry for the **${name}** is listed as ${/^[aeiou]/i.test(k[0]) ? "an" : "a"} ${k[0]}. If you have the number on the old part, send it and I'll check it.\n\nOptions: ${["Show all parts", ...onList(lists[m[3]], k)].join(" | ")}`, unit };
       return { reply: `${ids.length === 1 ? "This is the one match" : `These ${ids.length} match`} for **${k[0]}** on the parts list for the **${name}**.${ids.length > 1 ? " A unit can list more than one version, so match the number on your old part." : ""}`, unit, list: pack(`${name}: ${k[0]}`, `${plural(ids.length, "part")} on your unit's list`, ids, "", m[3]) };
     }
     if (m && m[3] === -1) return showUnit(m);
