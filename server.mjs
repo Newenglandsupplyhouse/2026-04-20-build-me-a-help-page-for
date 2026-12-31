@@ -30,6 +30,7 @@ import { crossReferenceNote, crossReferenceOn, openCrossReferences, validateEntr
 import { answerList, listRejection, listReply, listText } from "./lamp-list.mjs";
 import { PLATE_TEXT, fillFromStore, liveUnitAnswer, readPlate, removeUnitData, saveUnitData, unitShop, unitStats } from "./unit-shop.mjs";
 import { unitMissNote } from "./unit-miss.mjs";
+import { visitorNote } from "./visitor-note.mjs";
 import { lampReminderCancel, lampReminderSignup, signupRejected } from "./lamp-reminder.mjs";
 import { GENERIC_TERMS, MANUAL_FILE_PATH, documentMatchesQuery, openManuals, readUploadText, significantQueryTokens } from "./manuals.mjs";
 
@@ -3526,7 +3527,7 @@ const server = createServer(async (request, response) => {
       const picked = shop ? shop.engine.brandModels(String(requestUrl.searchParams.get("brand") || "").slice(0, 80), q) : { models: [] };
       sendJson(response, 200, picked, origin);
       // A brand tile opened (no typing yet): one tap row in the finder's own log, the brand's name and nothing about the shopper.
-      if (!q && picked.name && picked.models.length) logChatToCrm([{ role: "user", content: `[Brand picked] ${picked.name}` }], `${picked.total} models`, "brand-pick", [], "", "hvac", null);
+      if (!q && picked.name && picked.models.length) logChatToCrm([{ role: "user", content: `[Brand picked] ${picked.name}` }], `${picked.total} models`, `brand-pick${visitorNote(requestUrl.searchParams.get("v"), request.headers["user-agent"])}`, [], "", "hvac", null);
     }
     else sendJson(response, 404, { error: "Not found" }, origin);
     return;
@@ -3640,6 +3641,7 @@ const server = createServer(async (request, response) => {
       const lastTurn = conversation[conversation.length - 1];
       const hasPhoto = Array.isArray(lastTurn?.images) && lastTurn.images.length > 0;
       const shop = tool === "hvac" && lastTurn?.role === "user" && typeof lastTurn.content === "string" && (!hasPhoto || lastTurn.content.trim() === PLATE_TEXT) ? unitShop() : null;
+      const seenBy = visitorNote(parsed.visitor, request.headers["user-agent"]); // for the log: this browser's random number
       let unitNote = ""; // for the log: a model lookup the lists could not answer (unitMissNote)
       if (shop) {
         const askedUnit = parsed.unit && typeof parsed.unit === "object" ? { brand: String(parsed.unit.brand || "").slice(0, 80), model: String(parsed.unit.model || "").slice(0, 80) } : null;
@@ -3659,7 +3661,7 @@ const server = createServer(async (request, response) => {
           sendJson(response, 200, { reply, list: list && list.parts.length ? list : null, unit: found.unit || null, usedTools: "the unit parts lists", documents: [] }, origin);
           if (!String(parsed.sessionId || "").startsWith("TEST-")) {
             const shown = list?.parts?.length ? ` [unit list: ${list.title || ""}, ${list.parts.length} parts${list.live ? "" : ", store not reached"}]` : "";
-            logChatToCrm(conversation, reply + shown, `the unit parts lists${waitNote()}`, [], parsed.sessionId, tool, list ? { query: "unit list", handles: list.parts.slice(0, 20).map((p) => p.handle) } : null, null);
+            logChatToCrm(conversation, reply + shown, `the unit parts lists${waitNote()}${seenBy}`, [], parsed.sessionId, tool, list ? { query: "unit list", handles: list.parts.slice(0, 20).map((p) => p.handle) } : null, null);
           }
           return;
         }
@@ -3833,7 +3835,7 @@ const server = createServer(async (request, response) => {
       // admin test-mode sessions (TEST- prefix, via /finder?test=1) are not logged to the CRM
       if (!String(parsed.sessionId || "").startsWith("TEST-")) {
         // The wait goes right after the sources: the CRM keeps the first 300 characters of this note.
-        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${unitNote}${earlyNote}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
+        logChatToCrm(conversation, finalReply, `${usedSources}${waited}${unitNote}${seenBy}${earlyNote}${linkNote}${addedNote}${faqNote}${guidesLog}`, shownDocuments, parsed.sessionId, tool, openAIResponse.catalog, openAIResponse.photoRead);
       }
       return;
     } catch (error) {
