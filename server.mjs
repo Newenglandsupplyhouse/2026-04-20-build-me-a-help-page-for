@@ -3527,7 +3527,7 @@ const server = createServer(async (request, response) => {
       const picked = shop ? shop.engine.brandModels(String(requestUrl.searchParams.get("brand") || "").slice(0, 80), q) : { models: [] };
       sendJson(response, 200, picked, origin);
       // A brand tile opened (no typing yet): one tap row in the finder's own log, the brand's name and nothing about the shopper.
-      if (!q && picked.name && picked.models.length) logChatToCrm([{ role: "user", content: `[Brand picked] ${picked.name}` }], `${picked.total} models`, "brand-pick", [], "", "hvac", null);
+      if (!q && picked.name && picked.models.length) logChatToCrm([{ role: "user", content: `[Brand picked] ${picked.name}` }], `${picked.total} models`, `brand-pick${visitorNote(requestUrl.searchParams.get("v"), request.headers["user-agent"])}`, [], "", "hvac", null);
     }
     else sendJson(response, 404, { error: "Not found" }, origin);
     return;

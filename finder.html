@@ -466,6 +466,9 @@
       // A random number kept in this browser, sent with each chat so our own use report can tell a returning
       // visitor from a new one. It is not a name, email or address, and it is read by nothing but our own server.
       const visitor = (() => { try {
+        // The home page tool makes its own number on the store's address and hands it over as ?v=, so one shopper keeps one number there.
+        const handed = (new URLSearchParams(location.search).get("v") || "").toLowerCase();
+        if (/^[a-f0-9]{12}$/.test(handed)) return handed;
         let v = localStorage.getItem("nesh_vid");
         if (!/^[a-f0-9]{12}$/.test(v || "")) { v = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join(""); localStorage.setItem("nesh_vid", v); }
         return v;
