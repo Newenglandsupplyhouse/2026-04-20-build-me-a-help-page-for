@@ -117,6 +117,54 @@
       width: 7px; height: 14px; margin-left: 3px; border-radius: 1px;
       background: var(--muted); animation: blink 1.1s infinite ease-in-out;
     }
+    /* Shop by Model */
+    body[data-tool="hvac"]:has(#welcome) main.chat { flex: 0 0 auto; overflow: visible; margin-top: clamp(20px, 13vh, 130px); padding-bottom: 0; }
+    body[data-tool="hvac"] .welcome { padding: 0 0 20px; }
+    body[data-tool="hvac"] .welcome h2 { font-size: clamp(25px, 5vw, 32px); }
+    body[data-tool="hvac"] .welcome p { font-size: 16.5px; }
+    body[data-tool="hvac"] .suggestions { display: none; }
+    body[data-tool="hvac"]:has(#welcome) .composer { border-top: 0; background: none; }
+    body[data-tool="hvac"]:has(#welcome) .composer .col { display: flex; flex-direction: column; }
+    body[data-tool="hvac"]:has(#welcome) .composer-row { order: 1; }
+    body[data-tool="hvac"]:has(#welcome) .attach-tray { order: 0; }
+    body[data-tool="hvac"]:has(#welcome) .guess { order: 2; margin: 8px 0 0; max-height: 46vh; overflow-y: auto; }
+    body[data-tool="hvac"]:has(#welcome) .snap-plate { order: 3; } body[data-tool="hvac"]:has(#welcome) .snap-hint { order: 4; } body[data-tool="hvac"]:has(#welcome) .footnote { order: 5; margin-top: 44px; }
+    body[data-tool="hvac"]:has(#welcome) #attach { display: none; }
+    .snap-plate, .snap-hint { display: none; }
+    body[data-tool="hvac"]:has(#welcome) .snap-plate { display: flex; align-items: center; justify-content: center; gap: 10px; align-self: center; margin: 18px 0 0; min-height: 50px; padding: 0 26px; border: 1px solid #3a4a7a; border-radius: 999px; background: var(--accent-soft); color: var(--text); font: 600 16px/1.3 inherit; font-family: inherit; cursor: pointer; }
+    body[data-tool="hvac"]:has(#welcome) .snap-plate:hover { border-color: var(--accent); }
+    .snap-plate svg { width: 22px; height: 22px; flex: none; }
+    body[data-tool="hvac"]:has(#welcome) .snap-hint { display: block; text-align: center; color: var(--muted); font-size: 14px; margin: 9px 0 0; }
+    .link-btn { background: none; border: 0; color: #8fb0ff; font: inherit; font-size: 14px; padding: 12px 4px; min-height: 44px; cursor: pointer; }
+    .unit-card { border: 1px solid var(--border); background: var(--panel); border-radius: 14px; margin: 0 0 18px; overflow: hidden; }
+    .unit-card__head { padding: 14px 16px 12px; border-bottom: 1px solid var(--border); }
+    .unit-card__head h3 { margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+    .unit-card__head p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+    .unit-card__note { margin: 0; padding: 11px 16px; background: #3a2c08; color: #ffe3a1; font-size: 14px; line-height: 1.45; }
+    .unit-card input { width: 100%; font: 16px/1.4 inherit; font-family: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; margin-top: 11px; }
+    .unit-card small.only { color: #ffd98a; }
+    .unit-card input::placeholder { color: #8b8d99; }
+    .unit-card h4 { margin: 0; padding: 13px 16px 3px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+    .unit-card ul { list-style: none; margin: 0; padding: 0; }
+    .unit-card li { display: grid; grid-template-columns: 56px 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #1c1c24; }
+    .unit-card li[hidden], .unit-card h4[hidden] { display: none; }
+    .unit-card .pic { width: 56px; height: 56px; border-radius: 8px; background: #fff no-repeat; overflow: hidden; }
+    .unit-card a.name { color: var(--text); text-decoration: none; font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; }
+    .unit-card a.name:hover { text-decoration: underline; }
+    .unit-card small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+    .unit-card .buy { text-align: right; font-size: 15px; font-weight: 600; white-space: nowrap; }
+    .unit-card .buy a { display: block; margin-top: 6px; padding: 9px 13px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13.5px; text-decoration: none; }
+    .unit-card .buy a.see { background: transparent; border: 1px solid #3a4a7a; color: #b9caff; }
+    .unit-card .more { width: 100%; text-align: center; }
+    @media (max-width: 460px) { .unit-card li { grid-template-columns: 56px 1fr; } .unit-card .buy { grid-column: 2; display: flex; align-items: center; justify-content: space-between; text-align: left; } .unit-card .buy a { margin: 0; } }
+    .guess { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel); }
+    .guess[hidden] { display: none; }
+    .guess button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: 14.5px; cursor: pointer; }
+    .guess button:hover { background: var(--panel-2); }
+    .guess span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+    .guess b { font-weight: 500; overflow-wrap: anywhere; }
+    .guess li:last-child button { border: 0; }
+    :is(.snap-plate, .link-btn, .guess button, .unit-card a):focus-visible { outline: 2px solid #8fb0ff; outline-offset: 2px; }
     .stream-note { color: var(--muted); font-size: 13px; }
 
     /* "Add to cart" right after a part's link (buy-button.mjs) */
@@ -349,7 +397,7 @@
     .footnote a:hover { color: var(--text); }
   </style>
 </head>
-<body>
+<body data-tool="__CFG_TOOL__">
   <main class="chat" id="chat">
     <div class="col" id="welcome">
       <div class="welcome">
@@ -362,6 +410,7 @@
 
   <footer class="composer">
     <div class="col">
+      <ul class="guess" id="guess" aria-label="Matching models" hidden></ul>
       <div class="attach-tray" id="attach-tray"></div>
       <div class="composer-row">
         <button id="attach" type="button" aria-label="Attach a photo" title="Attach a photo (e.g. the part's nameplate)">📷</button>
@@ -371,6 +420,8 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
         </button>
       </div>
+      <button class="snap-plate" id="snap" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg>Search by photo</button>
+      <p class="snap-hint">Take a picture of the label on your unit.</p>
       <div class="footnote">
         AI can make mistakes — verify critical part numbers. Do your own due diligence and get the help of a licensed professional before acting on any recommendation. Built by
         <a href="https://arcturus-consulting.com/" target="_blank" rel="noopener">Arcturus Consulting</a>.
@@ -389,6 +440,8 @@
 
       /** conversation history sent to the engine on every turn */
       let conversation = [];
+      /** the unit this chat is about: { brand, model }, set by the server's answers */
+      let activeUnit = null;
       let busy = false;
       // Parts a stock check read as out of stock this chat: no more button for them, a
       // second tap would only repeat the answer. A failed read is not added, so it can be retried.
@@ -593,6 +646,53 @@
         for (const wait of [0, 200, 700]) setTimeout(() => { msg.scrollIntoView({ block: "start" }); }, wait);
       }
 
+      // ---- Shop by Model --------------------------------------------------
+      const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+      const STORE_URL = "https://newenglandsupplyhouse.com";
+      function offerUnitList(bubble, list) {
+        const msg = bubble && bubble.closest(".msg");
+        if (!msg || !list || !Array.isArray(list.parts) || !list.parts.length) return;
+        const card = el("section", "unit-card"), head = el("div", "unit-card__head"); card.setAttribute("aria-label", list.title);
+        head.append(el("h3", "", list.title), el("p", "", list.sub)); card.append(head);
+        if (list.note) card.append(el("p", "unit-card__note", list.note));
+        const groups = new Map(); for (const p of list.parts) { const g = list.parts.length > 8 && list.parts.some((x) => x.group) ? (p.group || "Other parts") : ""; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+        const order = [...groups].sort((a, b) => (a[0] === "Other parts") - (b[0] === "Other parts") || b[1].length - a[1].length), rows = []; let shown = 0;
+        for (const [g, parts] of order) {
+          const h = g ? el("h4", "", g + " (" + parts.length + ")") : null, ul = el("ul"); if (h) card.append(h);
+          for (const p of parts) {
+            const li = el("li"), pic = el("div", "pic"), mid = el("div"), name = el("a", "name", p.title), buy = el("div", "buy", p.price == null ? "" : "$" + Number(p.price).toFixed(2)), page = STORE_URL + "/products/" + p.handle;
+            pic.setAttribute("aria-hidden", "true"); if (p.img && /^https:\/\/cdn\.shopify\.com\//.test(p.img)) { pic.style.backgroundImage = "url('" + p.img.replace(/['"\\()]/g, "") + "')"; pic.style.backgroundSize = "contain"; pic.style.backgroundPosition = "center"; }
+            name.href = tagStoreLink(page).replace(/&amp;/g, "&"); name.target = "_blank"; name.rel = "noopener";
+            mid.append(name, el("small", "", "Part " + p.number + " · " + (list.live === false ? "See the part page for price and stock" : p.stock ? "In stock" : "Out of stock"))); if (p.only) mid.append(el("small", "only", "Maker's note: " + p.only));
+            const a = el("a", p.stock && p.cart && !list.note ? "" : "see", p.stock && p.cart && !list.note ? "Add to cart" : "See part");
+            a.href = a.className ? name.href : STORE_URL + "/cart/add?id=" + p.cart + "&quantity=1&return_to=" + encodeURIComponent("/cart?utm_source=parts-finder&utm_medium=chat&utm_campaign=hvac-parts-finder&utm_content=unit-list"); a.target = "_blank"; a.rel = "noopener"; a.setAttribute("aria-label", a.textContent + ": " + p.title);
+            buy.append(a); li.append(pic, mid, buy); li.dataset.q = (p.title + " " + p.number + " " + p.number.replace(/[^a-z0-9]/gi, "")).toLowerCase(); li.hidden = shown++ >= 12; ul.append(li); rows.push([li, h]);
+          }
+          card.append(ul);
+        }
+        const heads = () => { for (const h of card.querySelectorAll("h4")) h.hidden = !rows.some(([li, x]) => x === h && !li.hidden); };
+        if (rows.length > 12) {
+          const find = el("input"); find.type = "search"; find.placeholder = "Search these " + rows.length + " parts"; find.setAttribute("aria-label", find.placeholder); head.append(find);
+          const more = el("button", "link-btn more", "Show all " + rows.length + " parts"); more.type = "button"; card.append(more);
+          let all = false; more.addEventListener("click", () => { all = !all; rows.forEach(([li], i) => { li.hidden = !all && i >= 12; }); more.textContent = all ? "Show fewer parts" : "Show all " + rows.length + " parts"; heads(); if (!all) card.scrollIntoView({ block: "start" }); });
+          const none = el("p", "unit-card__note", "No part on this list matches that."); none.hidden = true; card.append(none);
+          find.addEventListener("input", () => { const w = find.value.toLowerCase().trim().split(/\s+/).filter(Boolean); let hit = 0; rows.forEach(([li], i) => { li.hidden = w.length ? !w.every((x) => li.dataset.q.includes(x)) : (!all && i >= 12); if (!li.hidden) hit++; }); more.hidden = w.length > 0; none.hidden = hit > 0; heads(); });
+        }
+        heads(); msg.insertAdjacentElement("afterend", card);
+        holdScrollUntil = Date.now() + 1500; for (const wait of [0, 200]) setTimeout(() => msg.scrollIntoView({ block: "start" }), wait);
+      }
+      const guessEl = document.getElementById("guess"); let guessTurn = 0;
+      function hideGuess() { guessTurn++; guessEl.hidden = true; guessEl.textContent = ""; }
+      const modelRow = (m) => { const li = el("li"), b = el("button"); b.type = "button"; b.append(el("b", "", m.label), el("span", "", (m.type ? m.type + " · " : "") + m.count + (m.count === 1 ? " part" : " parts"))); b.addEventListener("click", () => { if (!busy) send(m.label); }); li.append(b); return li; };
+      const getJson = (path) => fetch(path).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (finderTool === "hvac") {
+        let wait = 0;
+        inputEl.addEventListener("input", () => { clearTimeout(wait); const q = inputEl.value.trim(), me = ++guessTurn; if (q.length < 3 || !/\d/.test(q) || q.length > 60) { hideGuess(); return; }
+          wait = setTimeout(async () => { const d = await getJson("/api/unit/suggest?q=" + encodeURIComponent(q)); if (me !== guessTurn) return; const ms = (d && d.models) || []; guessEl.textContent = ""; ms.forEach((m) => guessEl.append(modelRow(m))); guessEl.hidden = !ms.length; }, 120); });
+        document.getElementById("snap").addEventListener("click", () => { snapping = true; photoInput.click(); });
+      } else { document.getElementById("snap").remove(); document.querySelector(".snap-hint").remove(); }
+      let snapping = false;
+
       // ---- tap-to-answer -------------------------------------------------
       // The assistant ends a question with "Options: A | B". That line is taken out
       // of the text and shown as buttons; a tap sends that answer.
@@ -609,7 +709,7 @@
           return false;
         });
         if (options.length < 2) options = [];
-        return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), options: options.slice(0, 4) };
+        return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), options: options.slice(0, 8) };
       }
       function renderReply(md) { return renderMarkdown(splitOptions(md).text); }
 
@@ -1072,7 +1172,7 @@
 
       let holdScrollUntil = 0; // set by offerCard: the reply stays at the top of the screen
       function scrollToBottom() {
-        requestAnimationFrame(() => { if (Date.now() >= holdScrollUntil) chatEl.scrollTop = chatEl.scrollHeight; });
+        const held = holdScrollUntil; requestAnimationFrame(() => { if (held === holdScrollUntil && Date.now() >= holdScrollUntil) chatEl.scrollTop = chatEl.scrollHeight; });
       }
 
       function setBusy(state) {
@@ -1121,6 +1221,9 @@
         }
         photoInput.value = "";
         renderTray();
+        // From the rating plate button the photo goes straight in; the camera button waits for words.
+        if (snapping && pendingImages.length) { snapping = false; send("Here's my unit's rating plate."); return; }
+        snapping = false;
         inputEl.focus();
       });
 
@@ -1174,6 +1277,8 @@
         const message = typed || "Here's a photo of my part — can you identify it?";
 
         if (welcomeEl) { welcomeEl.remove(); }
+        if (finderTool === "hvac") { inputEl.placeholder = ""; inputEl.setAttribute("aria-label", "Your message"); } // no hint words once the shopper has asked something
+        hideGuess();
         chatEl.querySelectorAll(".answer-options").forEach((el) => el.remove());
         // the "Was this helpful?" row comes back under the next reply (unless already answered)
         if (feedbackWrap && !feedbackGiven) feedbackWrap.remove();
@@ -1203,7 +1308,7 @@
               "Content-Type": "application/json",
               "Accept": canStream ? "text/event-stream" : "application/json"
             },
-            body: JSON.stringify({ conversation, sessionId, stream: canStream, tool: finderTool, openedGuides })
+            body: JSON.stringify({ conversation, sessionId, stream: canStream, tool: finderTool, openedGuides, unit: activeUnit })
           });
 
           const streaming = res.ok
@@ -1229,6 +1334,8 @@
             const reply = data.reply || "No response.";
             const replyBubble = addMessage("assistant", renderReply(reply));
             conversation.push({ role: "assistant", content: reply });
+            if (data.unit) activeUnit = data.unit;
+            offerUnitList(replyBubble, data.list);
             offerBuy(replyBubble, data.buy);
             offerCard(replyBubble, data.card);
             offerOptions(replyBubble, splitOptions(reply).options);
@@ -1385,7 +1492,7 @@
         });
       }
 
-      inputEl.focus();
+      if (matchMedia("(hover: hover)").matches) inputEl.focus();
 
       // ?q=… is a question typed into the Parts Finder search box on the store's home page.
       // The storefront page passes it along once; ask it straight away so the customer
