@@ -66,11 +66,16 @@ export function unitEngine(data) {
   names.sort((a, b) => b[0].length - a[0].length);
   const brandIn = (text) => { const t = ` ${String(text).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim()} `; return names.find(([n]) => t.includes(` ${n} `))?.[1] || ""; };
 
+  const ARTICLE = /^(?:a|an|the)$/i, SMALL = /^(?:on|in|of|to|for|my|is|it|and|or)$/i;
+  // The words of a number as they sit in the message, with whatever commas or brackets were between them.
+  const cut = (text, words) => String(text).replace(new RegExp(String(words).split(" ").map((x) => x.replace(/[^A-Za-z0-9]/g, "\\$&")).join("[^A-Za-z0-9]+"), "i"), " ");
   // Numbers in a message: each word, and words next to each other ("59SC5A 040S14").
   function numbersIn(text) {
-    const w = String(text).split(/[\s,;()"“”]+/).map((x) => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter(Boolean).slice(0, 60), out = [];
-    for (let n = Math.min(9, w.length); n >= 1; n--) for (let i = 0; i + n <= w.length; i++) { const s = w.slice(i, i + n).join(" "), k = norm(s); if (k.length > 2 && /\d/.test(k)) out.push([s, k, n, i, w[i + n] || ""]); }
-    return out;
+    const w = String(text).split(/[\s,;()"“”]+/).map((x) => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter(Boolean).slice(0, 60), out = [], late = [];
+    // A small word in front is the sentence, not the number: "on a WSHC009C" is WSHC009C, never AWSHC009C.
+    // "a/an/the" never join. Other small words ("OF 751" is a real model) are tried last, after every number that stands without them.
+    for (let n = Math.min(9, w.length); n >= 1; n--) for (let i = 0; i + n <= w.length; i++) { if (n > 1 && ARTICLE.test(w[i])) continue; const s = w.slice(i, i + n).join(" "), k = norm(s); if (k.length > 2 && /\d/.test(k)) (n > 1 && SMALL.test(w[i]) ? late : out).push([s, k, n, i, w[i + n] || ""]); }
+    return out.concat(late);
   }
   const alone = (text, k) => norm(String(text).replace(/\b(?:model|unit|number|no|part|parts|for|my|a|an|the|i|have|need)\b[.:#]?/gi, "")) === k;
 
@@ -85,6 +90,8 @@ export function unitEngine(data) {
       if (k.length < 5 && !(brand && hit[0][0] === brand) && !alone(text, k) && rest !== k) continue;
       // "SWA150L 107" is its own model. With an ending we do not know, ask; never fall back to the shorter number.
       if (next && (/\d/.test(next) || /^[A-Z]{1,3}$/.test(next)) && !/^\d{1,2}$/.test(next)) { const longer = longerThan(k, hit[0][0]); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
+      // Some names carry words ("10ACW w 6-Way Vlv", "8CW-HW, No Valve"). When the next word starts one of those longer names, ask.
+      if (next && norm(next)) { const start = k + norm(next).slice(0, 3), longer = longerThan(k, hit[0][0]).filter((m) => norm(m[1]).startsWith(start)); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
       return { words: said, key: k, hit };
     }
     return null;
@@ -152,7 +159,7 @@ export function unitEngine(data) {
       if (part && part.key === found.key && !asUnit && !b) return { reply: `**${found.hit[0][1]}** is a unit model and also a part number we carry. Which do you mean?\n\nOptions: Unit model ${found.hit[0][1]} | Part number ${products[part.hit[0]][2]}` };
       if (found.versions) { const near3 = found.versions.slice(1).sort((x, y) => (norm(y[1]).startsWith(found.key + norm(found.ending).slice(0, 2)) - norm(x[1]).startsWith(found.key + norm(found.ending).slice(0, 2)))).slice(0, 3); return { reply: `I don't have **${found.hit[0][1]} ${found.ending}** exactly. Versions of a model can use different parts. Which one is on your plate?\n\nOptions: ${[...new Set([found.hit[0], ...near3].map(label))].join(" | ")}${near3.length ? "" : " | None of these"}` }; }
       if (found.hit.length > 1) return { reply: `${which(found.words, found.hit)}\n\nOptions: ${found.hit.slice(0, 8).map(label).join(" | ")}` };
-      const res = showUnit(found.hit[0]), k = kindOf(t.replace(found.words, " ").replace(/[^\s]*\d[^\s]*/g, " "));
+      const res = showUnit(found.hit[0]), k = kindOf(cut(t, found.words).replace(/[^\s]*\d[^\s]*/g, " "));
       return k ? narrow(res.unit, found.hit[0], k) : res;
     }
     if (part) return partAnswer(products[part.hit[0]][2], part.hit, unit);
