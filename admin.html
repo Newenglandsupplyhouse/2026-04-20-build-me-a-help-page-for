@@ -192,7 +192,7 @@
       <div class="cap">You are editing</div>
       <div class="toolsw-seg">
         <button type="button" class="toolsw-opt" data-tool="hvac" role="radio" aria-checked="true">
-          <span class="mark"></span><span><b>AI HVAC Parts Finder</b><i>/finder</i></span>
+          <span class="mark"></span><span><b>AI Parts Finder</b><i>/finder</i></span>
         </button>
         <button type="button" class="toolsw-opt" data-tool="lamp" role="radio" aria-checked="false">
           <span class="mark"></span><span><b>AI Projector Lamp Finder</b><i>/lamp-finder</i></span>
@@ -210,7 +210,7 @@
       <a href="#history" data-s="history">🕓 Version history</a>
     </nav>
     <div class="foot">
-      <a href="/finder" target="_blank">AI HVAC Parts Finder ↗</a><br>
+      <a href="/finder" target="_blank">AI Parts Finder ↗</a><br>
       <a href="/lamp-finder" target="_blank">AI Projector Lamp Finder ↗</a><br>
       <a href="https://nesh-crm.onrender.com" target="_blank">NESH CRM ↗</a><br>
       Daily transcript email at 7am ET
@@ -250,7 +250,7 @@
         </div>
         <div class="preview-frame">
           <div class="preview-bar">
-            <span id="preview-label">AI HVAC Parts Finder — live preview (test mode)</span>
+            <span id="preview-label">AI Parts Finder — live preview (test mode)</span>
             <button class="small" onclick="reloadPreview()">↻ Reload preview</button>
           </div>
           <iframe id="preview" src="/finder?test=1"></iframe>
@@ -300,8 +300,8 @@
     <section id="knowledge">
       <h1>Knowledge base</h1>
       <div class="sub">The manuals the finder searches when a customer asks for one. They are kept on the finder's own server, in its own search index. No outside service is involved.</div>
-      <div class="note plain">One shared library, not one per tool. Only the <b>AI HVAC Parts Finder</b> searches it — the Projector Lamp Finder has documents turned off and never reads these files.</div>
-      <div class="note plain" id="kb-lamp-note" style="display:none">You are editing the <b>AI Projector Lamp Finder</b>, so these files are read-only here. Switch to the <b>AI HVAC Parts Finder</b> on the left to add or delete documents.</div>
+      <div class="note plain">One shared library, not one per tool. Only the <b>AI Parts Finder</b> searches it — the Projector Lamp Finder has documents turned off and never reads these files.</div>
+      <div class="note plain" id="kb-lamp-note" style="display:none">You are editing the <b>AI Projector Lamp Finder</b>, so these files are read-only here. Switch to the <b>AI Parts Finder</b> on the left to add or delete documents.</div>
       <div class="card">
         <h2>Add a quick note</h2>
         <p class="hint">A short text document, saved in the library. It is listed, with a link to open it, when a customer asks for a document on that subject. The AI does not read notes: rules for the AI go under Instructions.</p>
@@ -418,7 +418,7 @@
        loadedTool   = the tool the form fields actually hold. ALL saves target this,
                       never the widget, so a mid-flight switch cannot cross-write.  */
     const TOOLS = {
-      hvac: { name: "AI HVAC Parts Finder",     short: "HVAC", path: "/finder" },
+      hvac: { name: "AI Parts Finder",     short: "HVAC", path: "/finder" },
       lamp: { name: "AI Projector Lamp Finder", short: "Lamp", path: "/lamp-finder" },
     };
     // hasOwnProperty, not a bare lookup: TOOLS["__proto__"] and TOOLS["constructor"]
@@ -1054,7 +1054,7 @@
           del.className = "small danger"; del.textContent = "Delete";
           del.onclick = async () => {
             if (kbLocked()) return;
-            if (!confirm(`Delete "${f.filename}" from the knowledge base? The AI HVAC Parts Finder will no longer see it.`)) return;
+            if (!confirm(`Delete "${f.filename}" from the knowledge base? The AI Parts Finder will no longer see it.`)) return;
             const r2 = await fetch("/admin/api/kb/" + encodeURIComponent(f.id), { method: "DELETE" });
             if (r2.ok) { flash("Deleted ✓"); loadKb(); } else flash("Delete failed", false);
           };
@@ -1070,7 +1070,7 @@
     // and a lamp-mode upload can't inject noise into live HVAC retrieval.
     function kbLocked() {
       if (shownTool() !== "lamp") return false;
-      flash("Switch to the AI HVAC Parts Finder to change the knowledge base.", false);
+      flash("Switch to the AI Parts Finder to change the knowledge base.", false);
       return true;
     }
     async function uploadKb(file) {
