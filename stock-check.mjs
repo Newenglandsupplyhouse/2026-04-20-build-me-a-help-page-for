@@ -227,8 +227,8 @@ export function alertAsk(outCount, single = false) {
 export const ALERT_ASK = alertAsk(1, true);
 
 // More on the way: an out-of-stock reading can carry what the supplier has on order
-// ([{ quantity, date: "YYYY-MM-DD" }]). When any of it is still ahead the customer hears that
-// more are on order, with no date, and the email ask that follows covers "tell me when it arrives".
+// ([{ quantity, date: "YYYY-MM-DD" }]). The customer hears the earliest date still ahead,
+// worded as an estimate, and the email ask that follows covers "tell me when it arrives".
 // Wording signed off by Jason 2026-12-30. STOCK_ON_ORDER_NOTE=off turns the line off.
 export function onOrderNote(row, env = process.env, today = new Date()) {
   if (String(env.STOCK_ON_ORDER_NOTE || "").toLowerCase() === "off") return "";
@@ -238,9 +238,10 @@ export function onOrderNote(row, env = process.env, today = new Date()) {
     .filter((o) => o && o.quantity > 0 && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && o.date > todayKey)
     .map((o) => o.date).sort()[0];
   if (!next) return "";
-  // No date in the line (Jason, 2026-12-30: "leave out date"): the supplier's date is when the
-  // maker ships to them, so the part reaches us later than that.
-  return "More are on order.";
+  // The date stays in (Jason, 2026-12-30: "Put the date back in for on order items. That's
+  // important and it's a drop ship"): these parts ship from the supplier, so their date is the date.
+  const when = new Date(`${next}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  return `More are on order. The next ones are expected around ${when}. That date is an estimate, not a promise.`;
 }
 
 // How many of a listing the supplier can fill right now. onHand is in supplier units; a
