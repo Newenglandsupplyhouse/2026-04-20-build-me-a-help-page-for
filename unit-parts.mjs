@@ -66,15 +66,16 @@ export function unitEngine(data) {
   names.sort((a, b) => b[0].length - a[0].length);
   const brandIn = (text) => { const t = ` ${String(text).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim()} `; return names.find(([n]) => t.includes(` ${n} `))?.[1] || ""; };
 
-  const SMALL = /^(?:a|an|the|on|in|of|to|for|my|is|it|and|or)$/i;
+  const ARTICLE = /^(?:a|an|the)$/i, SMALL = /^(?:on|in|of|to|for|my|is|it|and|or)$/i;
   // The words of a number as they sit in the message, with whatever commas or brackets were between them.
   const cut = (text, words) => String(text).replace(new RegExp(String(words).split(" ").map((x) => x.replace(/[^A-Za-z0-9]/g, "\\$&")).join("[^A-Za-z0-9]+"), "i"), " ");
   // Numbers in a message: each word, and words next to each other ("59SC5A 040S14").
   function numbersIn(text) {
-    const w = String(text).split(/[\s,;()"“”]+/).map((x) => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter(Boolean).slice(0, 60), out = [];
+    const w = String(text).split(/[\s,;()"“”]+/).map((x) => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter(Boolean).slice(0, 60), out = [], late = [];
     // A small word in front is the sentence, not the number: "on a WSHC009C" is WSHC009C, never AWSHC009C.
-    for (let n = Math.min(9, w.length); n >= 1; n--) for (let i = 0; i + n <= w.length; i++) { if (n > 1 && SMALL.test(w[i])) continue; const s = w.slice(i, i + n).join(" "), k = norm(s); if (k.length > 2 && /\d/.test(k)) out.push([s, k, n, i, w[i + n] || ""]); }
-    return out;
+    // "a/an/the" never join. Other small words ("OF 751" is a real model) are tried last, after every number that stands without them.
+    for (let n = Math.min(9, w.length); n >= 1; n--) for (let i = 0; i + n <= w.length; i++) { if (n > 1 && ARTICLE.test(w[i])) continue; const s = w.slice(i, i + n).join(" "), k = norm(s); if (k.length > 2 && /\d/.test(k)) (n > 1 && SMALL.test(w[i]) ? late : out).push([s, k, n, i, w[i + n] || ""]); }
+    return out.concat(late);
   }
   const alone = (text, k) => norm(String(text).replace(/\b(?:model|unit|number|no|part|parts|for|my|a|an|the|i|have|need)\b[.:#]?/gi, "")) === k;
 
