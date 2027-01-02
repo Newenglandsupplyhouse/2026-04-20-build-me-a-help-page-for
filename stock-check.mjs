@@ -129,6 +129,23 @@ export function stockNoteFor(conversation) {
     + " For that item say plainly it is not in stock right now, that replying with an email address gets one back-in-stock email, and nothing about tapping the button.";
 }
 
+// A live check's answer sits in the chat as one of the finder's own replies. On the next question
+// the model read it as something it had said itself, and took it back: "I need to correct my last
+// reply. I can't see our warehouse inventory, so the '1 available' and '8 available' numbers I gave
+// you weren't real." (2027-01-01, Carrier HH18HA017). The counts were real. So on every later turn
+// of a chat that holds a live check, the model is told where that reply came from.
+const LIVE_CHECK_REPLY = /warehouse inventory control system/i;
+export const LIVE_CHECK_NOTE =
+  "LIVE STOCK CHECK ALREADY IN THIS CHAT: an earlier reply here that says it checked \"our warehouse inventory control system\" " +
+  "was written by the store's own live stock check, when the customer tapped \"Check real-time stock\". You did not write it or guess it. " +
+  "Every count and every in-stock or not-in-stock reading in it is real, and was true at the time it shows. " +
+  "Never correct it, take it back, apologize for it or say its numbers weren't real, and never say you can't see inventory when you speak about that reply. " +
+  "If the customer asks about stock for an item it covered, say what that check showed. You still can't run a new check yourself.";
+export function liveCheckNote(conversation) {
+  return (Array.isArray(conversation) ? conversation : [])
+    .some((m) => m && m.role === "assistant" && LIVE_CHECK_REPLY.test(String(m.content || ""))) ? LIVE_CHECK_NOTE : "";
+}
+
 // The items a tap may check: listings we sell right now whose supplier stock can be read
 // live, and only then the cap — so a listing with no live read never costs a slot.
 export function offerItemsFrom(products) {

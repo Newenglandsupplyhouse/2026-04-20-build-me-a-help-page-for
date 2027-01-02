@@ -53,14 +53,39 @@ export function unitShop(env = process.env) {
 //   - the unit's own list, a part picked from it, or a number checked against it
 //   - a "which version is yours?" question whose choices are units with a list
 // Anything else returns null and the question goes on to the usual answer.
-export function liveUnitAnswer(shop, { text = "", photo = null, unit = null } = {}) {
+//
+// earlier: what the shopper typed before this message, oldest first. "I need a flame sensor", then the model number
+// on its own, used to show the unit's whole list: the lookup only saw the last message (answer key c1015, c1016).
+// Now, when this message gives the whole list and one of the last two messages named a part on it, that part is shown.
+const WANTS_ALL = /\b(?:all|every|whole|full|list)\b/i;
+export function liveUnitAnswer(shop, { text = "", photo = null, unit = null, earlier = [] } = {}) {
   const found = shop.engine.answer({ text, photo, unit });
   if (!found || !found.reply) return null;
   const has = (u) => !!(u && u.brand && u.model && shop.withList.has(`${u.brand}/${norm(u.model)}`));
-  if (has(found.unit)) return found;
+  if (has(found.unit)) return WANTS_ALL.test(text) ? found : askedBefore(shop, found, earlier) || found;
   if (!found.unit && !found.list) {
     const options = (/\n\nOptions: (.+)$/.exec(found.reply)?.[1] || "").split(" | ").map((o) => o.replace(/^Unit model /, "").trim()).filter(Boolean);
     if (options.some((o) => { try { return has(shop.engine.answer({ text: o })?.unit); } catch { return false; } })) return found;
+  }
+  return null;
+}
+
+// The part asked for earlier in the chat, picked from the whole list this message just brought up. null = keep the whole list.
+// Only ever narrows: a list titled "<unit>: <part>" for this same unit, shorter than the whole one.
+function askedBefore(shop, found, earlier) {
+  const whole = found.list;
+  if (!whole?.parts?.length || !whole.title || whole.title.includes(": ")) return null;
+  const said = (Array.isArray(earlier) ? earlier : []).filter((t) => typeof t === "string" && t.trim()).slice(-2).reverse();
+  for (const t of said) {
+    let was = null;
+    try { was = shop.engine.answer({ text: t.slice(0, 600), unit: found.unit }); } catch { return null; }
+    if (!was) continue;
+    // an earlier message about another unit: what was asked there is not carried over
+    if (was.unit && (was.unit.brand !== found.unit.brand || norm(was.unit.model || "") !== norm(found.unit.model))) return null;
+    const list = was.list;
+    if (!list?.parts?.length || list.parts.length >= whole.parts.length || !String(list.title || "").startsWith(`${whole.title}: `)) continue;
+    const what = list.title.slice(whole.title.length + 2);
+    return { ...was, unit: found.unit, reply: `You asked about **${what}** earlier. ${was.reply}\n\nOptions: Show all parts` };
   }
   return null;
 }

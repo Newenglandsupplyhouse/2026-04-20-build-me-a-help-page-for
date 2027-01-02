@@ -8,7 +8,7 @@ import {
   CONFIG_FIELDS, configVersion, listHistory, getHistory, restoreVersion, ensureBaseline
 } from "./finder-config.mjs";
 import {
-  isStockAsk, stockNoteFor, stockCheckOffer, stockCheckRejection, runStockCheck, stockCheckSummary
+  isStockAsk, stockNoteFor, liveCheckNote, stockCheckOffer, stockCheckRejection, runStockCheck, stockCheckSummary
 } from "./stock-check.mjs";
 import {
   isPhotoAsk, PHOTO_BUTTON_NOTE, photoOffer, photoRequestRejection, startPhotoRequest, photoRequestStatus,
@@ -2487,6 +2487,9 @@ async function createOpenAIResponse(conversation, cfg = null, options = {}) {
     // for it, so the model must not send the customer to one.
     notes.unshift(stockNoteFor(conversation));
   }
+  // A live stock check earlier in this chat is real, and is never taken back (stock-check.mjs).
+  const checkedNote = isHelp ? "" : liveCheckNote(conversation);
+  if (checkedNote) notes.unshift(checkedNote);
   // A request to see a part: point at the "Show product photos" button (HVAC finder only; see photo-request.mjs).
   // Not when the customer is the one sending a photo ("here's a picture of the part").
   if (options.tool !== "lamp" && !isHelp && !photoRead && isPhotoAsk(getLatestUserMessage(conversation))) {
@@ -3651,8 +3654,10 @@ const server = createServer(async (request, response) => {
         let found = null;
         try {
           const photo = hasPhoto ? await readPlate(lastTurn.images) : null;
-          if (!hasPhoto) found = liveUnitAnswer(shop, { text: lastTurn.content.slice(0, 600), unit: askedUnit });
-          else if (photo && photo.kind !== "other") found = liveUnitAnswer(shop, { text: "", photo, unit: askedUnit });
+          // what the shopper typed before this message, so a part named earlier is picked out of the list
+          const earlier = conversation.slice(0, -1).filter((m) => m?.role === "user" && typeof m.content === "string").map((m) => m.content);
+          if (!hasPhoto) found = liveUnitAnswer(shop, { text: lastTurn.content.slice(0, 600), unit: askedUnit, earlier });
+          else if (photo && photo.kind !== "other") found = liveUnitAnswer(shop, { text: "", photo, unit: askedUnit, earlier });
         } catch (error) { console.error("unit-shop: lookup failed:", error.message); }
         if (found && found.reply) {
           const before = found.list?.parts?.length || 0;
