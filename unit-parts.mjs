@@ -222,7 +222,9 @@ export function unitEngine(data) {
   }
   const alone = (text, k) => norm(String(text).replace(/\b(?:model|unit|number|no|part|parts|for|my|a|an|the|i|have|need)\b[.:#]?/gi, "")) === k;
 
-  const longerThan = (k, slug) => { const out = []; S.each(k, (len, p, q) => { if (len !== k.length) for (const i of S.span(p, q)) if (S.slugOf(i) === slug) out.push(S.unit(i)); }); return out; };
+  const longerThan = (k, slug) => { const out = []; S.each(k, (len, p, q) => { if (len !== k.length) for (const i of S.span(p, q)) if (!slug || S.slugOf(i) === slug) out.push(S.unit(i)); }); return out; };
+  // Every brand the shorter number is filed under, so a sister brand's longer version is seen too.
+  const longerAll = (k, hit) => [...new Set(hit.map((m) => m[0]))].flatMap((slug) => longerThan(k, slug));
   function findUnits(text, brand) {
     for (const [said, k, , , next] of numbersIn(text)) {
       let hit = byModel.get(k); if (!hit) continue;
@@ -231,9 +233,11 @@ export function unitEngine(data) {
       const rest = norm(text).replace(norm(brands[hit[0][0]].name), "");
       if (k.length < 5 && !(brand && hit[0][0] === brand) && !alone(text, k) && rest !== k) continue;
       // "SWA150L 107" is its own model. With an ending we do not know, ask; never fall back to the shorter number.
-      if (next && (/\d/.test(next) || /^[A-Z]{1,3}$/.test(next)) && !/^\d{1,2}$/.test(next)) { const longer = longerThan(k, hit[0][0]); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
+      if (next && (/\d/.test(next) || /^[A-Z]{1,3}$/.test(next)) && !/^\d{1,2}$/.test(next)) { const longer = longerThan(k, ""); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
+      // A one or two digit ending ("250FAU 14B 4") can be a count in a sentence, or the end of a model. When this number has versions with a short ending ("250FAU 14B R"), ask.
+      if (next && /^\d{1,2}$/.test(next)) { const longer = longerAll(k, hit).filter((m) => norm(m[1]).length - k.length <= 2); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
       // Some names carry words ("10ACW w 6-Way Vlv", "8CW-HW, No Valve"). When the next word starts one of those longer names, ask.
-      if (next && norm(next)) { const start = k + norm(next).slice(0, 3), longer = longerThan(k, hit[0][0]).filter((m) => norm(m[1]).startsWith(start)); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
+      if (next && norm(next)) { const start = k + norm(next).slice(0, 3), longer = longerAll(k, hit).filter((m) => norm(m[1]).startsWith(start)); if (longer.length) return { words: said, key: k, hit, versions: [...hit, ...longer], ending: next }; }
       return { words: said, key: k, hit };
     }
     return null;
