@@ -16,7 +16,7 @@ const KINDS = [
   ["motor", /\bmotors?\b/i, /\bmotor\b/i],
   ["blower wheel", /\b(?:blower wheel|squirrel cage)s?\b/i, /blower wheel/i],
   ["fan blade", /\bfan blades?\b|\bpropeller\b/i, /fan blade|propeller/i],
-  ["control board", /\b(?:control |circuit |pc |main )?boards?\b|\bpcb\b/i, /\bboard\b/i],
+  ["control board", /\b(?:control |circuit |pc |main )?boards?\b|\bpcb\b|\bcontrol modules?\b/i, /\bboard\b|control module/i],
   ["gas valve", /\bgas valves?\b/i, /gas valve/i],
   ["relief valve", /\b(?:pressure )?relief valves?\b/i, /relief valve/i],
   ["expansion valve", /\b(?:txv|expansion valve)s?\b/i, /txv|expansion valve/i],
@@ -45,6 +45,26 @@ const KINDS = [
   ["belt", /\bbelts?\b/i, /belt/i],
 ];
 export const kindOf = (text) => KINDS.find(([, ask]) => ask.test(text)) || null;
+// Every kind named in a message, in the order they are written ("blower motor capacitor" = blower motor, then capacitor).
+// Each match is blanked out, so "pressure switch" is not read again as "switch".
+function kindSpots(text) {
+  let t = String(text); const out = [];
+  for (const k of KINDS) { const m = t.match(k[1]); if (m) { out.push([m.index, m[0].length, k]); t = t.slice(0, m.index) + " ".repeat(m[0].length) + t.slice(m.index + m[0].length); } }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+const kindsIn = (text) => kindSpots(text).map((x) => x[2]);
+// A part asked for in words the kinds above do not have ("wiring harness", "door latch", "wash arm") is matched to the
+// part names on the unit's own list (2027-01-02). These words say nothing about which part it is.
+const FILLER = new Set("a an the i we im ive id need needs needed want wants wanted looking look find get got buy order ordering do does did you your have has had carry sell stock is are was be been there here any some this that these those it its for my our of on in to at by with from and or plus also both too as so if but what whats which where when who how much many price prices priced cost costs part parts piece pieces replacement replacements replace replaced replacing new oem genuine original factory unit units model models number numbers serial hi hello hey thanks thank please can could would will should may me us show tell give send bad broken broke dead old loud noisy think thinks went out not working work works fit fits fitting goes go going one ones all list right correct same exact kit kits assembly assy set complete whole entire just only still now today asap help ton tons volt volts amp amps stage stages speed phase btu".split(" "));
+// Words that mean the shopper wants something other than a part picked from the list: the whole list is shown, as before.
+const NOT_A_PART = /\b(?:manuals?|diagrams?|schematics?|warrant(?:y|ies)|instructions?|install(?:ation|ing)?|specs?|specifications?|info(?:rmation)?|problems?|issues?|errors?|codes?|leaks|leaking|nois(?:e|es|y)|pdf|tonnage|size|sizes|age|year|btu|seer|shipping|ship|delivery|returns|return policy|pickup|discount|breakdown|exploded|everything)\b/i;
+// What kind of unit it is. Said next to a model number, it is not the part.
+const UNIT_WORDS = /\b(?:(?:natural |lp |propane )?(?:gas|oil|electric)[- ]fired |(?:gas|oil|electric|propane) (?=furnaces?\b|boilers?\b|water heaters?\b|unit heaters?\b|packs?\b))?(?:furnaces?|boilers?|water heaters?|unit heaters?|space heaters?|heat pumps?|air conditioners?|air conditioning|air handlers?|mini[- ]?splits?|ductless|ice (?:machines?|makers?)|dish ?washers?|condensing units?|rooftops?(?: units?)?|package(?:d)? units?|a c|hvac|fryers?|ovens?|freezers?|refrigerators?|walk[- ]?ins?)\b/gi;
+const STEM = { wiring: "wire", wires: "wire", wired: "wire", ignitor: "igniter", ignitors: "igniter", xfmr: "transformer", xformer: "transformer", thermister: "thermistor", gasketing: "gasket", tubing: "tube", piping: "pipe" };
+const stem = (w) => STEM[w] || (w.length > 4 && /[^s]s$/.test(w) ? w.replace(/(ch|sh|x)es$/, "$1").replace(/s$/, "") : w);
+// Kinds so wide that the shopper's own word is the better pick: "thermistor" is not every sensor, "control board" is not every board.
+const WIDE = new Set(["motor", "sensor", "switch", "valve", "control board", "filter", "coil", "burner", "pilot"]);
+const an = (w) => (/^[aeiou]/i.test(w) ? "an" : "a");
 const ASK = ["Igniter", "Motor", "Control board", "Gas valve"];
 const plural = (n, w) => `${n.toLocaleString("en-US")} ${w}${n === 1 ? "" : "s"}`;
 
@@ -226,7 +246,9 @@ export function unitEngine(data) {
   // Every brand the shorter number is filed under, so a sister brand's longer version is seen too.
   const longerAll = (k, hit) => [...new Set(hit.map((m) => m[0]))].flatMap((slug) => longerThan(k, slug));
   function findUnits(text, brand) {
-    for (const [said, k, , , next] of numbersIn(text)) {
+    for (const [said, k, , , after] of numbersIn(text)) {
+      // A brand name after the number ("LSN363HLV3 LG") is the brand, never an ending.
+      const next = after && brandIn(after) ? "" : after;
       let hit = byModel.get(k); if (!hit) continue;
       if (brand && hit.some((m) => m[0] === brand)) hit = hit.filter((m) => m[0] === brand);
       // A short number in the middle of a sentence is not enough to call it a model.
@@ -302,18 +324,29 @@ export function unitEngine(data) {
     const named = (n) => !/\d/.test(n) && new RegExp(`(^|[^a-z0-9])${n.replace(/[^a-z0-9]+/gi, "[ -]?")}($|[^a-z0-9])`, "i").test(t.replace(new RegExp(brands[b].name.replace(/[^a-z0-9]+/gi, ".?"), "i"), " "));
     const plain = b && !asPart ? S.wordy.filter(([i, also]) => S.slugOf(i) === b && (named(S.number(i)) || also.some(named))).map(([i]) => S.unit(i)) : [];
     const found = asPart ? null : findUnits(t.replace(/^unit model\s+/i, ""), b) || (plain.length ? { key: norm(plain[0][1]), words: plain[0][1], hit: plain } : null), part = asUnit ? null : findPart(t.replace(/^part number\s+/i, ""));
+    // A long message that gives a unit and also a part number we carry (a buyer listing every number they know) is read by the assistant, not answered from one of the numbers.
+    if (found && part && part.key !== found.key && t.split(/\s+/).length > 30) return null;
     if (found && !(part && part.key.length > found.key.length)) {
       if (part && part.key === found.key && !asUnit && !b) return { reply: `**${found.hit[0][1]}** is a unit model and also a part number we carry. Which do you mean?\n\nOptions: Unit model ${found.hit[0][1]} | Part number ${products[part.hit[0]][2]}` };
       if (found.versions) { const near3 = found.versions.slice(1).sort((x, y) => (norm(y[1]).startsWith(found.key + norm(found.ending).slice(0, 2)) - norm(x[1]).startsWith(found.key + norm(found.ending).slice(0, 2)))).slice(0, 3); return { reply: `I don't have **${found.hit[0][1]} ${found.ending}** exactly. Versions of a model can use different parts. Which one is on your plate?\n\nOptions: ${[...new Set([found.hit[0], ...near3].map(label))].join(" | ")}${near3.length ? "" : " | None of these"}` }; }
       if (found.hit.length > 1) return { reply: `${which(found.words, found.hit)}\n\nOptions: ${found.hit.slice(0, 8).map(label).join(" | ")}` };
-      const res = showUnit(found.hit[0]), k = kindOf(cut(t, found.words).replace(/[^\s]*\d[^\s]*/g, " "));
-      return k ? narrow(res.unit, found.hit[0], k) : res;
+      const one = found.hit[0], left = cut(t, found.words), rest = left.replace(/[^\s]*\d[^\s]*/g, " "), unitOf = { brand: one[0], model: one[1] };
+      if (one[3] >= 0) {
+        const picked = pick(unitOf, one, rest, false); if (picked) return picked;
+        // A short ending after a whole model number that we could not use ("58HDX080 10116 Z9"): show the list, and say which number it is for.
+        const tail = String(t).split(new RegExp(String(found.words).split(" ").map((x) => x.replace(/[^A-Za-z0-9]/g, "\\$&")).join("[^A-Za-z0-9]+"), "i"))[1] || "", [end = "", then = ""] = tail.trim().split(/\s+/);
+        const odd = /^[A-Za-z0-9-]{1,4}$/.test(end) && (/\d/.test(end) ? !/^(?:tons?|hp|volts?|v|stage|speed|btu|wire|pack|pcs?|x|of|or|and)$/i.test(then) : /^[A-Z]{1,3}$/.test(end) && !then) && !brandIn(end) && !FILLER.has(end.toLowerCase()) && !wordsIn(rest).length;
+        return odd ? showUnit(one, `I read your model as **${one[1]}** and did not use the ending **${end}**. Check the model on your plate. `) : showUnit(one);
+      }
+      const ks = kindsIn(rest.replace(UNIT_WORDS, " ")), k = ks[ks.length - 1];
+      return k ? narrow(unitOf, one, k) : showUnit(one);
     }
     if (part) return partAnswer(products[part.hit[0]][2], part.hit, unit);
 
     const k = kindOf(t), short = t.split(/\s+/).length <= 9;
     if (unit) {
       const m = unit.brand && byModel.get(norm(unit.model))?.find((x) => x[0] === unit.brand);
+      if (short && m && m[3] >= 0) { const picked = pick(unit, m, t, true); if (picked) return picked; }
       if (k && short) return narrow(unit, m, k);
       if (/^(?:none of these|no, a different brand)$/i.test(t)) return { reply: `OK. Which part do you need?\n\nOptions: ${ASK.join(" | ")}`, unit: { brand: "", model: unit.model } };
       if (m && m[3] >= 0 && /\b(?:all|every|whole|full|list)\b.*\bparts?\b|\bparts? list\b|^show all$/i.test(t)) return showUnit(m);
@@ -327,6 +360,51 @@ export function unitEngine(data) {
       return { reply: `I don't have a parts list for **${odd[0]}**, and it isn't a part number we carry. If it's your unit, which part do you need?\n\nOptions: ${ASK.join(" | ")}`, unit: next };
     }
     return null;
+  }
+
+  // The words of a message that can name a part: no brand names, no unit words, no filler, no numbers.
+  function wordsIn(text) {
+    let T = ` ${String(text).toUpperCase().replace(UNIT_WORDS, " ").replace(/[^A-Z0-9]+/g, " ").trim()} `;
+    for (const [n] of names) if (T.includes(` ${n} `)) T = T.split(` ${n} `).join("  ");
+    return [...new Set(T.toLowerCase().split(" ").filter((w) => w.length > 2 && !/\d/.test(w) && !FILLER.has(w)).map(stem))];
+  }
+  const stems = new Map();
+  const titleOf = (i) => { let v = stems.get(i); if (!v) { const words = products[i][1].toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); v = [words.map(stem), words.join("")]; stems.set(i, v); } return v; };
+  const says = (i, w) => { const [ws, joined] = titleOf(i); return ws.some((x) => x === w || (w.length > 4 && x.startsWith(w)) || (x.length > 4 && w.startsWith(x))) || (w.length > 5 && joined.includes(w)); };
+  // The part or parts a message asks for, out of this unit's own list. Returns null when the message names no part.
+  // follow: a later message in the chat. There it only ever narrows, and never says "none", because the message may not be about a part at all.
+  function pick(unit, m, text, follow) {
+    const name = label(m), all = S.listOf(m[3]), hard = String(text).replace(UNIT_WORDS, " ");
+    const spots0 = kindSpots(hard); if (!spots0.length && NOT_A_PART.test(hard)) return null;
+    const spots = spots0, kinds = spots.map((x) => x[2]), words = wordsIn(hard), phrase = words.join(" "), short = hard.trim().split(/\s+/).length <= 16 && words.length <= 6;
+    const of = (k) => all.filter((i) => k[2].test(products[i][1])), withAll = (ids, ws) => ids.filter((i) => ws.every((w) => says(i, w)));
+    const show = (ids, what, lead) => ({ reply: lead || `${ids.length === 1 ? "This is the one match" : `These ${ids.length} match`} for **${what}** on the parts list for the **${name}**.${ids.length > 1 ? " A unit can list more than one version, so match the number on your old part." : ""}`, unit, list: pack(`${name}: ${what}`, `${plural(ids.length, "part")} on your unit's list`, ids, "", m[3]) });
+    const none = (what, not) => ({ reply: `None of the parts we carry for the **${name}** is listed as ${an(what)} ${what}. If you have the number on the old part, send it and I'll check it.\n\nOptions: ${["Show all parts", ...onList(all, not)].join(" | ")}`, unit });
+    const closest = (ids, what) => show(ids, what, `I don't see one listed as **${phrase}**. ${ids.length === 1 ? "This is the one" : `These ${ids.length} are the`} **${what}** ${ids.length === 1 ? "part" : "parts"} on the list for the **${name}**. Match the number on your old part.`);
+    // Two or more parts asked for at once ("the inducer and the board")
+    // Only when a joining word sits between them: "pump bearing gasket" is one part.
+    if (kinds.length > 1 && /\band\b|&|,|\+|\bplus\b|\balso\b|\bor\b/i.test(hard.slice(spots[0][0] + spots[0][1], spots[spots.length - 1][0]))) {
+      const got = kinds.map((k) => [k, of(k)]), ids = all.filter((i) => got.some(([, x]) => x.includes(i))), found = got.filter(([, x]) => x.length).map(([k]) => k[0]), missing = got.filter(([, x]) => !x.length).map(([k]) => k[0]);
+      if (!ids.length) return follow ? null : none(missing.join(" or "), null);
+      const what = found.join(" and ");
+      return show(ids, what, `${ids.length === 1 ? "This is the one match" : `These ${ids.length} match`} for **${found.join("** and **")}** on the parts list for the **${name}**.${missing.length ? ` None is listed as ${an(missing[0])} ${missing.join(" or ")}.` : ""} Match the number on your old part.`);
+    }
+    if (kinds.length) {
+      // The last kind written is the part ("blower motor capacitor" is a capacitor); the other words say which one.
+      const k = kinds[kinds.length - 1], ids = of(k), extra = wordsIn(hard.replace(k[1], " "));
+      if (!extra.length || !short) {
+        const own = k[0].split(" "), mine = short && WIDE.has(k[0]) && words.some((w) => !own.includes(w)) ? withAll(ids, words) : [];
+        return mine.length && mine.length < ids.length ? show(mine, phrase) : follow && !ids.length ? null : narrow(unit, m, k);
+      }
+      const exact = withAll(ids, extra); if (exact.length) return exact.length === ids.length ? narrow(unit, m, k) : show(exact, phrase);
+      const byName = withAll(all, words); if (byName.length) return show(byName, phrase);
+      return ids.length ? closest(ids, k[0]) : follow ? null : none(phrase, k);
+    }
+    if (!words.length || !short || words.length > 4) return null;
+    const exact = withAll(all, words); if (exact.length) return show(exact, phrase);
+    const head = words[words.length - 1], some = words.length > 1 ? withAll(all, [head]) : [];
+    if (some.length) return closest(some, head);
+    return follow ? null : none(phrase, null);
   }
 
   const onList = (ids, not) => { const out = []; for (const k of KINDS) if (k !== not && ids.some((i) => k[2].test(products[i][1]))) { out.push(k[0][0].toUpperCase() + k[0].slice(1)); if (out.length === 3) break; } return out; };
