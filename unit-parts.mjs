@@ -324,6 +324,8 @@ export function unitEngine(data) {
     const named = (n) => !/\d/.test(n) && new RegExp(`(^|[^a-z0-9])${n.replace(/[^a-z0-9]+/gi, "[ -]?")}($|[^a-z0-9])`, "i").test(t.replace(new RegExp(brands[b].name.replace(/[^a-z0-9]+/gi, ".?"), "i"), " "));
     const plain = b && !asPart ? S.wordy.filter(([i, also]) => S.slugOf(i) === b && (named(S.number(i)) || also.some(named))).map(([i]) => S.unit(i)) : [];
     const found = asPart ? null : findUnits(t.replace(/^unit model\s+/i, ""), b) || (plain.length ? { key: norm(plain[0][1]), words: plain[0][1], hit: plain } : null), part = asUnit ? null : findPart(t.replace(/^part number\s+/i, ""));
+    // A long message that gives a unit and also a part number we carry (a buyer listing every number they know) is read by the assistant, not answered from one of the numbers.
+    if (found && part && part.key !== found.key && t.split(/\s+/).length > 30) return null;
     if (found && !(part && part.key.length > found.key.length)) {
       if (part && part.key === found.key && !asUnit && !b) return { reply: `**${found.hit[0][1]}** is a unit model and also a part number we carry. Which do you mean?\n\nOptions: Unit model ${found.hit[0][1]} | Part number ${products[part.hit[0]][2]}` };
       if (found.versions) { const near3 = found.versions.slice(1).sort((x, y) => (norm(y[1]).startsWith(found.key + norm(found.ending).slice(0, 2)) - norm(x[1]).startsWith(found.key + norm(found.ending).slice(0, 2)))).slice(0, 3); return { reply: `I don't have **${found.hit[0][1]} ${found.ending}** exactly. Versions of a model can use different parts. Which one is on your plate?\n\nOptions: ${[...new Set([found.hit[0], ...near3].map(label))].join(" | ")}${near3.length ? "" : " | None of these"}` }; }

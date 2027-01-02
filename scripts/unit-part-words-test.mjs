@@ -44,3 +44,5 @@ assert.equal(ask("is that in stock?", unit), null, "a later message that names n
 assert.equal(ask("wash arm", unit), null);
 assert.ok(/We don't have a confirmed parts list/.test(ask("Acme NOLIST9").reply));
 console.log("unit-part-words-test: 30 checks passed");
+assert.equal(ask(`I need the most affordable replacement blower motor for a rooftop unit. RTU Model: ${U}. Fan assembly: LSN363. Known part numbers: Acme 103-AX, Acme 104-AX, Other 99887766. Please cross-reference all alternatives and verify mounting, rotation, control signal and connectors. Ideally under $1,500 shipped.`), null, "a long message with a unit and a part number we carry goes to the assistant");
+assert.deepEqual(shown(ask(`103-AX for my ${U}`)).length > 0, true);
